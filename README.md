@@ -144,9 +144,7 @@ curl http://localhost/api/health
 
 ### Автодеплой
 
-Workflow лежит в `.github/workflows/deploy.yml` (если проект 31 подключён как
-подкаталог общего репозитория, перенеси workflow в корневой `.github/workflows`
-и поправь `DAY31_DIR`).
+Workflow лежит в `.github/workflows/deploy.yml` и рассчитан на корень репозитория.
 
 Нужные GitHub Secrets:
 
@@ -154,10 +152,11 @@ Workflow лежит в `.github/workflows/deploy.yml` (если проект 31 
 |---|---|
 | `VPS_HOST` | IP или домен VPS |
 | `VPS_USER` | SSH-пользователь |
+| `VPS_PORT` | SSH-порт VPS |
 | `VPS_SSH_KEY` | приватный SSH-ключ |
 | `VPS_APP_DIR` | каталог с `docker-compose.yml` и `.env` на VPS |
 
-На каждый push в `main` workflow:
+На каждый push в `master` workflow:
 1. запускает тесты и собирает сервер + wasm;
 2. собирает debug APK и прикрепляет его артефактом `day31-android-apk`;
 3. собирает и пушит Docker-образ в GHCR;

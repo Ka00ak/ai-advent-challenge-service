@@ -25,7 +25,7 @@ services:
       app:
         condition: service_healthy
     environment:
-      DOMAIN: ${DOMAIN:-}
+      DOMAIN: ${DOMAIN:-:80}
     ports:
       - "80:80"
       - "443:443"
