@@ -63,7 +63,9 @@ interface LlmClient {
 @Serializable
 private data class WireFunctionCall(
     val name: String,
-    val arguments: String = "{}",
+    // Без значения по умолчанию: при encodeDefaults = false аргументы "{}" иначе
+    // выпадали бы из JSON, и провайдер отвечал 422 missing field `arguments`.
+    val arguments: String,
 )
 
 @Serializable
@@ -140,7 +142,7 @@ class OpenAiCompatibleLlmClient(private val config: AppConfig) : LlmClient {
         .connectTimeout(Duration.ofSeconds(10))
         .build()
 
-    override suspend fun complete(request: LlmRequest): LlmResponse = withContext(Dispatchers.IO) {
+    internal fun encodeRequest(request: LlmRequest): String {
         val wire = WireRequest(
             model = config.deepSeekModel,
             messages = request.messages.map { msg ->
@@ -166,7 +168,11 @@ class OpenAiCompatibleLlmClient(private val config: AppConfig) : LlmClient {
             },
             maxTokens = request.maxTokens,
         )
-        val body = json.encodeToString(wire)
+        return json.encodeToString(wire)
+    }
+
+    override suspend fun complete(request: LlmRequest): LlmResponse = withContext(Dispatchers.IO) {
+        val body = encodeRequest(request)
         val url = config.deepSeekBaseUrl.trimEnd('/') + "/chat/completions"
         val httpRequest = HttpRequest.newBuilder(URI.create(url))
             .timeout(Duration.ofSeconds(45))
