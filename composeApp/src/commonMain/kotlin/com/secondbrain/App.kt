@@ -37,18 +37,10 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun App() {
-    val defaultBaseUrl = remember { defaultApiBaseUrl() }
-    val savedBaseUrl = remember {
-        loadApiBaseUrlOverride()
-            ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-    }
-    var baseUrl by remember { mutableStateOf(savedBaseUrl ?: defaultBaseUrl) }
-    var apiInput by remember { mutableStateOf(baseUrl) }
-    var hasApiOverride by remember { mutableStateOf(savedBaseUrl != null) }
-    var settingsError by remember { mutableStateOf<String?>(null) }
-    var api by remember { mutableStateOf(ApiClient(baseUrl)) }
+    val api = remember { ApiClient() }
     val scope = rememberCoroutineScope()
     val platform = remember { platformName() }
+    val baseUrl = remember { defaultApiBaseUrl() }
 
     var health by remember { mutableStateOf<HealthResponse?>(null) }
     var healthError by remember { mutableStateOf<String?>(null) }
@@ -93,30 +85,7 @@ fun App() {
         }
     }
 
-    fun applyApiUrl(rawUrl: String, persist: Boolean) {
-        val normalized = rawUrl.trim().trimEnd('/')
-        if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
-            settingsError = "Адрес должен начинаться с http:// или https://"
-            return
-        }
-        settingsError = null
-        if (persist) {
-            saveApiBaseUrlOverride(normalized)
-            hasApiOverride = true
-        }
-        baseUrl = normalized
-        apiInput = normalized
-        api = ApiClient(normalized)
-        health = null
-        healthError = null
-        notes = emptyList()
-        notesError = null
-        answer = null
-        aiError = null
-        searchQuery = ""
-    }
-
-    LaunchedEffect(api) {
+    LaunchedEffect(Unit) {
         refreshHealth()
         loadNotes()
     }
@@ -170,52 +139,6 @@ fun App() {
                         }
                         OutlinedButton(onClick = { refreshHealth() }) {
                             Text("Проверить снова")
-                        }
-                    }
-                }
-
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "Адрес API",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            text = "Эмулятор Android: http://10.0.2.2:8081. " +
-                                "Телефон: IP компьютера в локальной сети или адрес сервера.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        OutlinedTextField(
-                            value = apiInput,
-                            onValueChange = { apiInput = it },
-                            label = { Text("http://host:port") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                        )
-                        settingsError?.let { message ->
-                            Text(
-                                text = message,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { applyApiUrl(apiInput, persist = true) }) {
-                                Text("Применить адрес")
-                            }
-                            if (hasApiOverride) {
-                                OutlinedButton(
-                                    onClick = {
-                                        saveApiBaseUrlOverride(null)
-                                        hasApiOverride = false
-                                        applyApiUrl(defaultBaseUrl, persist = false)
-                                    },
-                                ) {
-                                    Text("Сбросить")
-                                }
-                            }
                         }
                     }
                 }

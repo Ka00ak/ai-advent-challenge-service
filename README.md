@@ -133,17 +133,20 @@ adb install -r composeApp/build/outputs/apk/debug/composeApp-debug.apk
 ```
 
 Эмулятор Android видит хост-машину как `10.0.2.2`, поэтому по умолчанию
-используется `http://10.0.2.2:8081`. Адрес API можно изменить:
+используется `http://10.0.2.2:8081`. Адрес API задаётся только при сборке
+и не меняется из UI:
 
-- при сборке — `./gradlew :composeApp:assembleDebug -PsecondBrainApiUrl=http://192.168.1.10:8081`
-  или через переменную окружения `SECOND_BRAIN_API_URL`
-  (в CI — GitHub Actions variable `SECOND_BRAIN_API_URL`);
-- в самом приложении в карточке «Адрес API» — адрес сохраняется на устройстве
-  и используется до сброса.
+```bash
+./gradlew :composeApp:assembleDebug -PsecondBrainApiUrl=http://192.168.1.10:8081
+```
+
+или через переменную окружения `SECOND_BRAIN_API_URL`
+(в CI — GitHub Actions variable `SECOND_BRAIN_API_URL`).
 
 Для физического устройства укажи IP компьютера в локальной сети или публичный
-адрес сервера. Для веб-сборки адрес API можно так же переопределить в карточке
-«Адрес API» (хранится в `localStorage`).
+адрес сервера. Для веба адрес API по-прежнему определяется автоматически:
+в dev-режиме — `http://localhost:8081`, в production — origin, с которого
+раздаётся страница.
 
 ## Тесты
 
