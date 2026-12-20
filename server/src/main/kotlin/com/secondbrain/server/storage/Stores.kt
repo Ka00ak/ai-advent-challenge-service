@@ -1,0 +1,293 @@
+package com.secondbrain.server.storage
+
+import com.secondbrain.shared.ToolCallInfo
+import java.sql.Connection
+import java.time.Instant
+import java.util.UUID
+
+data class StoredMessage(
+    val role: String,
+    val content: String,
+)
+
+class ConversationStore(private val db: SqliteDatabase) {
+    suspend fun createConversation(userId: String): String {
+        val id = UUID.randomUUID().toString()
+        val now = Instant.now().toString()
+        db.withConnection { conn ->
+            conn.prepareStatement(
+                "INSERT INTO conversations(id, user_id, created_at, updated_at) VALUES(?, ?, ?, ?)",
+            ).use { st ->
+                st.setString(1, id)
+                st.setString(2, userId)
+                st.setString(3, now)
+                st.setString(4, now)
+                st.executeUpdate()
+            }
+        }
+        return id
+    }
+
+    suspend fun existsForUser(conversationId: String, userId: String): Boolean =
+        db.withConnection { conn ->
+            conn.prepareStatement(
+                "SELECT 1 FROM conversations WHERE id = ? AND user_id = ?",
+            ).use { st ->
+                st.setString(1, conversationId)
+                st.setString(2, userId)
+                st.executeQuery().use { rs -> rs.next() }
+            }
+        }
+
+    suspend fun appendMessage(conversationId: String, role: String, content: String) {
+        val now = Instant.now().toString()
+        db.transaction { conn ->
+            conn.prepareStatement(
+                "INSERT INTO messages(conversation_id, role, content, created_at) VALUES(?, ?, ?, ?)",
+            ).use { st ->
+                st.setString(1, conversationId)
+                st.setString(2, role)
+                st.setString(3, content)
+                st.setString(4, now)
+                st.executeUpdate()
+            }
+            conn.prepareStatement(
+                "UPDATE conversations SET updated_at = ? WHERE id = ?",
+            ).use { st ->
+                st.setString(1, now)
+                st.setString(2, conversationId)
+                st.executeUpdate()
+            }
+        }
+    }
+
+    suspend fun recentMessages(conversationId: String, limit: Int = 30): List<StoredMessage> =
+        db.withConnection { conn ->
+            conn.prepareStatement(
+                "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT ?",
+            ).use { st ->
+                st.setString(1, conversationId)
+                st.setInt(2, limit)
+                st.executeQuery().use { rs ->
+                    val result = mutableListOf<StoredMessage>()
+                    while (rs.next()) {
+                        result += StoredMessage(rs.getString("role"), rs.getString("content"))
+                    }
+                    result.reversed()
+                }
+            }
+        }
+}
+
+data class StoredPendingAction(
+    val id: String,
+    val userId: String,
+    val conversationId: String,
+    val toolName: String,
+    val arguments: String,
+    val summary: String,
+    val status: String,
+    val resultSummary: String?,
+    val createdAt: String,
+    val expiresAt: String,
+    val resolvedAt: String?,
+)
+
+sealed interface ClaimResult {
+    data class Claimed(val action: StoredPendingAction) : ClaimResult
+    data class Rejected(val reason: String, val message: String, val action: StoredPendingAction?) : ClaimResult
+}
+
+class PendingActionStore(private val db: SqliteDatabase) {
+    suspend fun insert(action: StoredPendingAction) {
+        db.withConnection { conn ->
+            conn.prepareStatement(
+                """
+                INSERT INTO pending_actions(
+                    id, user_id, conversation_id, tool_name, arguments, summary,
+                    status, result_summary, created_at, expires_at, resolved_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """.trimIndent(),
+            ).use { st ->
+                st.setString(1, action.id)
+                st.setString(2, action.userId)
+                st.setString(3, action.conversationId)
+                st.setString(4, action.toolName)
+                st.setString(5, action.arguments)
+                st.setString(6, action.summary)
+                st.setString(7, action.status)
+                st.setString(8, action.resultSummary)
+                st.setString(9, action.createdAt)
+                st.setString(10, action.expiresAt)
+                st.setString(11, action.resolvedAt)
+                st.executeUpdate()
+            }
+        }
+    }
+
+    suspend fun findForUser(id: String, userId: String): StoredPendingAction? =
+        db.withConnection { conn ->
+            conn.prepareStatement(
+                "SELECT * FROM pending_actions WHERE id = ? AND user_id = ?",
+            ).use { st ->
+                st.setString(1, id)
+                st.setString(2, userId)
+                st.executeQuery().use { rs -> if (rs.next()) rs.toAction() else null }
+            }
+        }
+
+    suspend fun claim(id: String, userId: String, now: Instant = Instant.now()): ClaimResult =
+        db.transaction { conn ->
+            val action = conn.prepareStatement(
+                "SELECT * FROM pending_actions WHERE id = ? AND user_id = ?",
+            ).use { st ->
+                st.setString(1, id)
+                st.setString(2, userId)
+                st.executeQuery().use { rs -> if (rs.next()) rs.toAction() else null }
+            } ?: return@transaction ClaimResult.Rejected(
+                reason = "not_found",
+                message = "Действие не найдено",
+                action = null,
+            )
+
+            if (action.status != "pending") {
+                return@transaction ClaimResult.Rejected(
+                    reason = "already_processed",
+                    message = if (action.status == "executed") {
+                        "Это действие уже выполнено"
+                    } else {
+                        "Это действие уже обработано (${action.status})"
+                    },
+                    action = action,
+                )
+            }
+            if (!Instant.parse(action.expiresAt).isAfter(now)) {
+                setStatus(conn, id, "expired", "Время подтверждения истекло", now.toString())
+                return@transaction ClaimResult.Rejected(
+                    reason = "expired",
+                    message = "Время подтверждения истекло — попросите помощника повторить действие",
+                    action = action.copy(status = "expired"),
+                )
+            }
+            conn.prepareStatement(
+                "UPDATE pending_actions SET status = 'executing' WHERE id = ? AND status = 'pending'",
+            ).use { st ->
+                st.setString(1, id)
+                st.executeUpdate()
+            }
+            ClaimResult.Claimed(action.copy(status = "executing"))
+        }
+
+    suspend fun finish(id: String, status: String, resultSummary: String?, now: Instant = Instant.now()) {
+        db.withConnection { conn ->
+            setStatus(conn, id, status, resultSummary, now.toString())
+        }
+    }
+
+    suspend fun cancel(id: String, userId: String, now: Instant = Instant.now()): StoredPendingAction? =
+        db.transaction { conn ->
+            val action = conn.prepareStatement(
+                "SELECT * FROM pending_actions WHERE id = ? AND user_id = ?",
+            ).use { st ->
+                st.setString(1, id)
+                st.setString(2, userId)
+                st.executeQuery().use { rs -> if (rs.next()) rs.toAction() else null }
+            }
+            if (action != null && action.status == "pending") {
+                setStatus(conn, id, "cancelled", "Отменено пользователем", now.toString())
+                action.copy(status = "cancelled", resultSummary = "Отменено пользователем")
+            } else {
+                null
+            }
+        }
+
+    private fun setStatus(conn: Connection, id: String, status: String, resultSummary: String?, resolvedAt: String) {
+        conn.prepareStatement(
+            "UPDATE pending_actions SET status = ?, result_summary = ?, resolved_at = ? WHERE id = ?",
+        ).use { st ->
+            st.setString(1, status)
+            st.setString(2, resultSummary)
+            st.setString(3, resolvedAt)
+            st.setString(4, id)
+            st.executeUpdate()
+        }
+    }
+
+    private fun java.sql.ResultSet.toAction(): StoredPendingAction = StoredPendingAction(
+        id = getString("id"),
+        userId = getString("user_id"),
+        conversationId = getString("conversation_id"),
+        toolName = getString("tool_name"),
+        arguments = getString("arguments"),
+        summary = getString("summary"),
+        status = getString("status"),
+        resultSummary = getString("result_summary"),
+        createdAt = getString("created_at"),
+        expiresAt = getString("expires_at"),
+        resolvedAt = getString("resolved_at"),
+    )
+}
+
+data class AiRunRecord(
+    val id: String,
+    val userId: String,
+    val conversationId: String?,
+    val requestId: String,
+    val client: String,
+    val model: String,
+    val mode: String,
+    val promptTokens: Int,
+    val completionTokens: Int,
+    val latencyMs: Long,
+    val toolCount: Int,
+    val error: String?,
+)
+
+class AiRunStore(private val db: SqliteDatabase) {
+    suspend fun saveRun(record: AiRunRecord, toolCalls: List<ToolCallInfo>) {
+        val now = Instant.now().toString()
+        db.transaction { conn ->
+            conn.prepareStatement(
+                """
+                INSERT INTO ai_runs(
+                    id, user_id, conversation_id, request_id, client, model, mode,
+                    prompt_tokens, completion_tokens, latency_ms, tool_count, error, created_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """.trimIndent(),
+            ).use { st ->
+                st.setString(1, record.id)
+                st.setString(2, record.userId)
+                st.setString(3, record.conversationId)
+                st.setString(4, record.requestId)
+                st.setString(5, record.client)
+                st.setString(6, record.model)
+                st.setString(7, record.mode)
+                st.setInt(8, record.promptTokens)
+                st.setInt(9, record.completionTokens)
+                st.setLong(10, record.latencyMs)
+                st.setInt(11, record.toolCount)
+                st.setString(12, record.error)
+                st.setString(13, now)
+                st.executeUpdate()
+            }
+            conn.prepareStatement(
+                """
+                INSERT INTO tool_calls(run_id, tool_name, arguments, status, result_summary, duration_ms, created_at)
+                VALUES(?, ?, ?, ?, ?, ?, ?)
+                """.trimIndent(),
+            ).use { st ->
+                for (call in toolCalls) {
+                    st.setString(1, record.id)
+                    st.setString(2, call.tool)
+                    st.setString(3, call.argumentsSummary)
+                    st.setString(4, call.status)
+                    st.setString(5, call.resultSummary)
+                    st.setLong(6, call.durationMs)
+                    st.setString(7, now)
+                    st.addBatch()
+                }
+                st.executeBatch()
+            }
+        }
+    }
+}

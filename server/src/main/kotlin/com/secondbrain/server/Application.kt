@@ -1,10 +1,26 @@
 package com.secondbrain.server
 
-import com.secondbrain.server.domain.InMemoryNoteRepository
+import com.secondbrain.server.agent.AgentService
+import com.secondbrain.server.agent.ToolRegistry
+import com.secondbrain.server.config.AppConfig
+import com.secondbrain.server.domain.DEFAULT_USER_ID
 import com.secondbrain.server.domain.NoteNotFoundException
 import com.secondbrain.server.domain.NoteService
 import com.secondbrain.server.domain.ValidationException
+import com.secondbrain.server.llm.LlmClient
+import com.secondbrain.server.llm.MockLlmClient
+import com.secondbrain.server.llm.OpenAiCompatibleLlmClient
+import com.secondbrain.server.llm.UpstreamException
+import com.secondbrain.server.rag.OpenAiEmbeddingProvider
+import com.secondbrain.server.rag.RagService
+import com.secondbrain.server.storage.AiRunStore
+import com.secondbrain.server.storage.ConversationStore
+import com.secondbrain.server.storage.PendingActionStore
+import com.secondbrain.server.storage.SqliteDatabase
+import com.secondbrain.server.storage.SqliteNoteRepository
 import com.secondbrain.shared.AiAskRequest
+import com.secondbrain.shared.AiAskResponse
+import com.secondbrain.shared.AiChatRequest
 import com.secondbrain.shared.ApiError
 import com.secondbrain.shared.ApiRoutes
 import com.secondbrain.shared.HealthResponse
@@ -39,11 +55,36 @@ fun main() {
     }.start(wait = true)
 }
 
-fun Application.module() {
-    val config = AppConfig.fromEnv()
-    val noteRepository = InMemoryNoteRepository()
+fun Application.module(
+    config: AppConfig = AppConfig.fromEnv(),
+    llmOverride: LlmClient? = null,
+) {
+    val db = SqliteDatabase(config.databasePath)
+    val noteRepository = SqliteNoteRepository(db)
     val notes = NoteService(noteRepository)
-    val ai = AiService(config, notes)
+    val embeddingProvider = config.embeddingApiKey.takeIf { it.isNotBlank() }?.let { key ->
+        OpenAiEmbeddingProvider(
+            apiKey = key,
+            baseUrl = config.embeddingBaseUrl,
+            model = config.embeddingModel,
+        )
+    }
+    val rag = RagService(db, embeddingProvider)
+    val tools = ToolRegistry(notes, rag, config.toolFailureInjection)
+    val llm = llmOverride ?: if (config.deepSeekApiKey.isBlank()) {
+        MockLlmClient()
+    } else {
+        OpenAiCompatibleLlmClient(config)
+    }
+    val agent = AgentService(
+        config = config,
+        llm = llm,
+        tools = tools,
+        rag = rag,
+        conversations = ConversationStore(db),
+        pendingActions = PendingActionStore(db),
+        runs = AiRunStore(db),
+    )
 
     install(ContentNegotiation) {
         json(
@@ -98,17 +139,47 @@ fun Application.module() {
 
     routing {
         get(ApiRoutes.HEALTH) {
+            val dbOk = runCatching {
+                db.withConnection { conn ->
+                    conn.createStatement().use { st ->
+                        st.executeQuery("SELECT 1").use { rs -> rs.next() }
+                    }
+                }
+            }.getOrDefault(false)
             call.respond(
                 HealthResponse(
-                    status = "ok",
+                    status = if (dbOk) "ok" else "degraded",
                     service = "second-brain",
-                    aiMode = if (config.deepSeekApiKey.isBlank()) "mock" else "live",
+                    aiMode = config.aiMode,
                     time = Instant.now().toString(),
-                    notesCount = notes.countActive(),
+                    notesCount = if (dbOk) notes.countActive(DEFAULT_USER_ID) else 0,
+                    storage = "sqlite",
+                    ragMode = rag.mode,
                 ),
             )
         }
 
+        post(ApiRoutes.AI_CHAT) {
+            val request = call.receive<AiChatRequest>()
+            if (request.message.isBlank()) {
+                call.respond(
+                    HttpStatusCode.BadRequest,
+                    ApiError("empty_question", "Поле message не должно быть пустым"),
+                )
+                return@post
+            }
+            try {
+                call.respond(agent.chat(DEFAULT_USER_ID, request))
+            } catch (e: UpstreamException) {
+                call.application.log.warn("AI upstream error: {}", e.message)
+                call.respond(
+                    HttpStatusCode.BadGateway,
+                    ApiError("ai_upstream_error", e.message ?: "Ошибка обращения к модели"),
+                )
+            }
+        }
+
+        // Совместимость с прежним API: обычный вопрос без карточки подтверждения.
         post(ApiRoutes.AI_ASK) {
             val request = call.receive<AiAskRequest>()
             if (request.question.isBlank()) {
@@ -119,7 +190,24 @@ fun Application.module() {
                 return@post
             }
             try {
-                call.respond(ai.ask(request))
+                val response = agent.chat(
+                    DEFAULT_USER_ID,
+                    AiChatRequest(
+                        message = request.question,
+                        client = request.client,
+                    ),
+                )
+                call.respond(
+                    AiAskResponse(
+                        answer = response.answer,
+                        model = response.model,
+                        mode = response.mode,
+                        promptTokens = response.promptTokens,
+                        completionTokens = response.completionTokens,
+                        latencyMs = response.latencyMs,
+                        contextNotes = response.sources.size,
+                    ),
+                )
             } catch (e: UpstreamException) {
                 call.application.log.warn("AI upstream error: {}", e.message)
                 call.respond(
@@ -129,7 +217,17 @@ fun Application.module() {
             }
         }
 
-        noteRoutes(notes)
+        post("/api/ai/actions/{id}/confirm") {
+            val actionId = call.parameters["id"].orEmpty()
+            call.respond(agent.confirm(DEFAULT_USER_ID, actionId))
+        }
+
+        post("/api/ai/actions/{id}/cancel") {
+            val actionId = call.parameters["id"].orEmpty()
+            call.respond(agent.cancel(DEFAULT_USER_ID, actionId))
+        }
+
+        noteRoutes(notes, rag)
 
         get("/api") {
             call.respondText(
