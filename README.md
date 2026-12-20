@@ -180,10 +180,13 @@ Workflow лежит в `.github/workflows/deploy.yml` и рассчитан на
 | `VPS_APP_DIR` | каталог с `docker-compose.yml` и `.env` на VPS |
 
 На каждый push в `master` workflow:
-1. запускает тесты и собирает сервер + wasm;
+1. запускает тесты и собирает сервер + wasm, передавая готовые дистрибутивы артефактами;
 2. собирает debug APK и прикрепляет его артефактом `second-brain-android-apk`;
-3. собирает и пушит Docker-образ в GHCR;
+3. собирает и пушит Docker-образ в GHCR из уже готовых артефактов через `deploy/Dockerfile.ci`
+   (без повторной Gradle-сборки внутри Docker);
 4. копирует compose-файлы на VPS и делает `docker compose pull && up -d`.
+
+Локальная сборка образа с нуля по-прежнему работает через `deploy/Dockerfile`.
 
 ## Ограничения MVP
 
