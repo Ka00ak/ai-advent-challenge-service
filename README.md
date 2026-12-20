@@ -201,3 +201,9 @@ Workflow лежит в `.github/workflows/deploy.yml` и рассчитан на
 - Заметки хранятся в памяти процесса; Postgres, пользователи и RAG — следующий шаг (день 32).
 - Android-артефакт собирается в debug-варианте; release-подпись добавим позже.
 - Нет записи `ai_runs` (токены, стоимость, инструменты) — заложим на дне 33.
+
+## Result
+
+### 🔥 День 31. Свой сервис с нуля
+
+https://github.com/user-attachments/assets/5470ab8c-ff2f-4afa-ac88-4ced20866a75
