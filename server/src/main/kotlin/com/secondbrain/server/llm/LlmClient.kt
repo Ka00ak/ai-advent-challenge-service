@@ -193,7 +193,7 @@ class OpenAiCompatibleLlmClient(private val config: AppConfig) : LlmClient {
                 else -> "upstream_http_$status"
             }
             throw UpstreamException(
-                "Модель вернула HTTP $status: ${response.body().take(300)}",
+                "Модель вернула HTTP $status: ${response.body().take(1500)}",
                 code = code,
                 retryable = status == 429 || status in 500..599,
             )

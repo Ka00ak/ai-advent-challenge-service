@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,6 +53,7 @@ import com.secondbrain.shared.MonitoringSummary
 import com.secondbrain.shared.ObserverAskRequest
 import com.secondbrain.shared.ObserverAskResponse
 import com.secondbrain.shared.ToolUsageItem
+import com.secondbrain.ui.CopyButton
 import com.secondbrain.ui.SbColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -79,7 +81,7 @@ fun MonitoringPanel(api: ApiClient) {
                 overview = api.monitoringOverview(period)
                 error = null
             } catch (e: Exception) {
-                error = e.message ?: e.toString()
+                error = errorText(e)
             } finally {
                 loading = false
             }
@@ -98,7 +100,7 @@ fun MonitoringPanel(api: ApiClient) {
             try {
                 askResult = api.askObserver(ObserverAskRequest(question = q, period = period))
             } catch (e: Exception) {
-                askError = e.message ?: e.toString()
+                askError = errorText(e)
                 askResult = null
             } finally {
                 asking = false
@@ -457,6 +459,14 @@ private fun AskObserverCard(
             }
             askError?.let { ErrorBanner("Наблюдатель недоступен: $it") }
             askResult?.let { result ->
+                val copyText = buildString {
+                    append(result.answer)
+                    if (result.evidence.isNotEmpty()) {
+                        append("\n\nМетрики (${result.toolsUsed.distinct().joinToString(", ")}):\n")
+                        result.evidence.forEach { append("• $it\n") }
+                    }
+                    append("\nmodel=${result.model} · mode=${result.mode} · period=${result.period}")
+                }
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = SbColors.Background,
@@ -467,16 +477,25 @@ private fun AskObserverCard(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            "Вопрос: $lastQuestion",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = SbColors.TextMuted,
-                        )
-                        Text(
-                            result.answer,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = SbColors.TextPrimary,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Вопрос: $lastQuestion",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SbColors.TextMuted,
+                                modifier = Modifier.weight(1f),
+                            )
+                            CopyButton(text = copyText, label = "Копировать ответ")
+                        }
+                        SelectionContainer {
+                            Text(
+                                result.answer,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = SbColors.TextPrimary,
+                            )
+                        }
                         if (result.evidence.isNotEmpty()) {
                             Box(
                                 modifier = Modifier
@@ -691,12 +710,19 @@ private fun ErrorBanner(text: String) {
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, SbColors.Error.copy(alpha = 0.5f)),
     ) {
-        Text(
-            text,
-            color = SbColors.Error,
+        Column(
             modifier = Modifier.padding(12.dp),
-            style = MaterialTheme.typography.bodySmall,
-        )
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SelectionContainer {
+                Text(
+                    text,
+                    color = SbColors.Error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            CopyButton(text = text, label = "Копировать ошибку")
+        }
     }
 }
 

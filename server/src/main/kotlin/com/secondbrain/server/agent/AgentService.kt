@@ -21,6 +21,7 @@ import com.secondbrain.shared.PendingAction
 import com.secondbrain.shared.ToolCallInfo
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.sql.SQLException
@@ -140,10 +141,15 @@ class AgentService(
                     break
                 }
 
+                // Не отправляем модели обратно невалидный/обрезанный JSON в аргументах tool call:
+                // провайдеры (например, DeepSeek) отвечают на это HTTP 422 failed to deserialize to json.
+                val sanitizedToolCalls = response.toolCalls.map { call ->
+                    call.copy(arguments = sanitizeToolCallArguments(call.arguments))
+                }
                 working += LlmMessage(
                     role = "assistant",
                     content = response.content,
-                    toolCalls = response.toolCalls,
+                    toolCalls = sanitizedToolCalls,
                 )
 
                 for (call in response.toolCalls) {
@@ -546,6 +552,14 @@ class AgentService(
 
     private fun normalizeMessage(text: String): String =
         text.lowercase().replace(Regex("\\s+"), " ").trim()
+
+    private fun sanitizeToolCallArguments(raw: String): String {
+        val trimmed = raw.trim().ifBlank { "{}" }
+        return runCatching {
+            val element = json.parseToJsonElement(trimmed)
+            if (element is JsonObject) trimmed else "{}"
+        }.getOrDefault("{}")
+    }
 
     suspend fun confirm(userId: String, actionId: String): AiChatResponse {
         val startedAt = System.nanoTime()

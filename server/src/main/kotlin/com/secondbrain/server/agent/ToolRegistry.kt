@@ -467,7 +467,11 @@ class ToolRegistry(
     private fun parseArgs(argumentsJson: String): JsonObject = try {
         json.parseToJsonElement(argumentsJson).jsonObject
     } catch (e: Exception) {
-        throw ToolValidationException("Аргументы инструмента должны быть JSON-объектом")
+        throw ToolValidationException(
+            "Аргументы инструмента должны быть корректным JSON-объектом " +
+                "(похоже, ответ модели обрезан по лимиту токенов — верни корректный JSON " +
+                "или сократи/разбей изменение на несколько вызовов)",
+        )
     }
 
     private fun requiredString(args: JsonObject, key: String): String =

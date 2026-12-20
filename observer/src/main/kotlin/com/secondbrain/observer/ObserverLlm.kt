@@ -130,7 +130,7 @@ class ObserverLlmClient(private val config: ObserverConfig) {
         }
         if (response.statusCode() !in 200..299) {
             throw ObserverApiException(
-                "LLM наблюдателя вернул HTTP ${response.statusCode()}: ${response.body().take(200)}",
+                "LLM наблюдателя вернул HTTP ${response.statusCode()}: ${response.body().take(1200)}",
             )
         }
         val parsed = runCatching { observerJson.decodeFromString<WireResponse>(response.body()) }

@@ -238,6 +238,54 @@ class MonitoringTest {
     }
 
     @Test
+    fun invalidToolCallArgumentsAreSanitizedBeforeResending() = runBlocking {
+        val fake = ScriptedLlm(
+            listOf(
+                Result.success(
+                    LlmResponse(
+                        content = "",
+                        toolCalls = listOf(
+                            LlmToolCall(id = "c1", name = "create_note", arguments = """{"title":"обрезанный json"""),
+                        ),
+                        model = "test-model",
+                        mode = "live",
+                        promptTokens = 10,
+                        completionTokens = 5,
+                    ),
+                ),
+                Result.success(
+                    LlmResponse(
+                        content = "Повторил корректно",
+                        model = "test-model",
+                        mode = "live",
+                        promptTokens = 10,
+                        completionTokens = 5,
+                    ),
+                ),
+            ),
+        )
+        val env = Env(llm = fake)
+        try {
+            val response = env.agent.chat(
+                DEFAULT_USER_ID,
+                AiChatRequest("Создай заметку: Тест — длинный текст", client = "web"),
+            )
+            assertTrue(response.answer.contains("Повторил корректно"))
+            val assistantMessage = fake.calls[1].messages.last { it.role == "assistant" }
+            assertEquals("{}", assistantMessage.toolCalls.single().arguments)
+            val summary = env.analytics.summary(
+                Instant.now().minus(1, ChronoUnit.HOURS),
+                Instant.now().plus(1, ChronoUnit.HOURS),
+            )
+            assertEquals(1, summary.degradedRequests)
+            assertEquals(1, summary.toolErrors)
+            assertTrue(response.toolCalls.single().resultSummary.orEmpty().contains("JSON"))
+        } finally {
+            env.close()
+        }
+    }
+
+    @Test
     fun migratesVersionOneSchemaToVersionTwo() {
         val file = File.createTempFile("second-brain-v1-", ".db").also { it.delete() }
         try {
