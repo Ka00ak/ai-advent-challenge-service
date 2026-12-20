@@ -81,17 +81,19 @@ jobs:
         id: image
         run: echo "name=ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/second-brain:latest" >> "$GITHUB_OUTPUT"
 
+      # Артефакты складываем в отдельный каталог вне **/build/:
+      # каталоги build/ исключены из Docker-контекста через .dockerignore.
       - name: Download web distribution
         uses: actions/download-artifact@v4
         with:
           name: second-brain-web
-          path: composeApp/build/dist/wasmJs/productionExecutable
+          path: ci-artifacts/web
 
       - name: Download server distribution
         uses: actions/download-artifact@v4
         with:
           name: second-brain-server
-          path: server/build/install/server
+          path: ci-artifacts/server
 
       - name: Login to GHCR
         uses: docker/login-action@v3

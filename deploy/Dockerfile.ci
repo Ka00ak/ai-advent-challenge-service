@@ -14,8 +14,8 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY server/build/install/server /app/server
-COPY composeApp/build/dist/wasmJs/productionExecutable /app/web
+COPY ci-artifacts/server /app/server
+COPY ci-artifacts/web /app/web
 
 # Артефакты GitHub Actions не сохраняют executable-бит.
 RUN chmod +x /app/server/bin/server

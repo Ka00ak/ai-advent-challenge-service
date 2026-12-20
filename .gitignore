@@ -7,6 +7,9 @@ build/
 # Node
 node_modules/
 
+# CI Docker build context staging
+ci-artifacts/
+
 # Local SDK / machine config
 local.properties
 
