@@ -65,8 +65,10 @@ private data class UiChatMessage(
     val role: String,
     val text: String,
     val toolCalls: List<ToolCallInfo> = emptyList(),
-    val pendingAction: PendingAction? = null,
+    val pendingActions: List<PendingAction> = emptyList(),
     val sources: List<SourceRef> = emptyList(),
+    val ragQuery: String? = null,
+    val ragMode: String? = null,
     val meta: String? = null,
 )
 
@@ -76,10 +78,10 @@ private val welcomeMessage = UiChatMessage(
     text = "Привет! Я AI-агент «Второго мозга». Я умею искать, считать и менять заметки " +
         "через инструменты, а любые изменения выполняю только после вашего подтверждения.\n\n" +
         "Попробуйте:\n" +
+        "• «Что у меня в заметках про отпуск?» — ответ с RAG-контекстом и источниками\n" +
         "• «Найди заметки про проект и создай заметку с итогом»\n" +
-        "• «Сколько у меня заметок?»\n" +
-        "• «Создай заметку: Созвон с командой — обсудили сроки»\n" +
-        "• «Что у меня в заметках про отпуск?»",
+        "• «Создай 10 заметок на тему планирования отпуска» — 10 карточек, каждую можно подтвердить или отменить отдельно\n" +
+        "• «Создай заметку» — агент уточнит недостающие данные",
     meta = "Готов к работе · RAG + инструменты",
 )
 
@@ -110,15 +112,17 @@ fun App() {
     var nextMessageId by remember { mutableStateOf(2) }
     var chatInput by remember { mutableStateOf("") }
     var chatLoading by remember { mutableStateOf(false) }
-    var actionBusyId by remember { mutableStateOf<String?>(null) }
+    var actionBusyIds by remember { mutableStateOf(setOf<String>()) }
     var archivedBusyId by remember { mutableStateOf<String?>(null) }
 
     fun appendMessage(
         role: String,
         text: String,
         toolCalls: List<ToolCallInfo> = emptyList(),
-        pendingAction: PendingAction? = null,
+        pendingActions: List<PendingAction> = emptyList(),
         sources: List<SourceRef> = emptyList(),
+        ragQuery: String? = null,
+        ragMode: String? = null,
         meta: String? = null,
     ) {
         val msg = UiChatMessage(
@@ -126,8 +130,10 @@ fun App() {
             role = role,
             text = text,
             toolCalls = toolCalls,
-            pendingAction = pendingAction,
+            pendingActions = pendingActions,
             sources = sources,
+            ragQuery = ragQuery,
+            ragMode = ragMode,
             meta = meta,
         )
         messages = messages + msg
@@ -224,15 +230,19 @@ fun App() {
                     ),
                 )
                 conversationId = response.conversationId
+                val pendings = response.pendingActions.ifEmpty { listOfNotNull(response.pendingAction) }
                 appendMessage(
                     role = "assistant",
                     text = response.answer,
                     toolCalls = response.toolCalls,
-                    pendingAction = response.pendingAction,
+                    pendingActions = pendings,
                     sources = response.sources,
+                    ragQuery = text,
+                    ragMode = response.ragMode,
                     meta = "model=${response.model} · mode=${response.mode} · " +
-                        "RAG-фрагментов=${response.contextNotes} · " +
+                        "RAG=${response.ragMode}:${response.contextNotes} фрагм. · " +
                         "tools=${response.toolCalls.size} · " +
+                        "pending=${pendings.size} · " +
                         "tokens=${response.promptTokens}+${response.completionTokens} · " +
                         "${response.latencyMs} ms",
                 )
@@ -247,15 +257,19 @@ fun App() {
         }
     }
 
+    fun removePending(actionId: String) {
+        messages = messages.map { msg ->
+            msg.copy(pendingActions = msg.pendingActions.filterNot { it.id == actionId })
+        }
+    }
+
     fun confirmAction(action: PendingAction) {
-        if (actionBusyId != null) return
-        actionBusyId = action.id
+        if (action.id in actionBusyIds) return
+        actionBusyIds = actionBusyIds + action.id
         scope.launch {
             try {
                 val response = api.confirmAction(action.id)
-                messages = messages.map { msg ->
-                    if (msg.pendingAction?.id == action.id) msg.copy(pendingAction = null) else msg
-                }
+                removePending(action.id)
                 if (response.conversationId.isNotBlank()) conversationId = response.conversationId
                 appendMessage(
                     role = "assistant",
@@ -272,20 +286,18 @@ fun App() {
                     text = "Ошибка подтверждения действия: ${e.message ?: e.toString()}",
                 )
             } finally {
-                actionBusyId = null
+                actionBusyIds = actionBusyIds - action.id
             }
         }
     }
 
     fun cancelAction(action: PendingAction) {
-        if (actionBusyId != null) return
-        actionBusyId = action.id
+        if (action.id in actionBusyIds) return
+        actionBusyIds = actionBusyIds + action.id
         scope.launch {
             try {
                 val response = api.cancelAction(action.id)
-                messages = messages.map { msg ->
-                    if (msg.pendingAction?.id == action.id) msg.copy(pendingAction = null) else msg
-                }
+                removePending(action.id)
                 if (response.conversationId.isNotBlank()) conversationId = response.conversationId
                 appendMessage(
                     role = "assistant",
@@ -299,7 +311,7 @@ fun App() {
                     text = "Ошибка отмены действия: ${e.message ?: e.toString()}",
                 )
             } finally {
-                actionBusyId = null
+                actionBusyIds = actionBusyIds - action.id
             }
         }
     }
@@ -394,7 +406,7 @@ fun App() {
                                 onInputChange = { chatInput = it },
                                 loading = chatLoading,
                                 onSend = { sendMessage() },
-                                actionBusyId = actionBusyId,
+                                actionBusyIds = actionBusyIds,
                                 onConfirm = { confirmAction(it) },
                                 onCancel = { cancelAction(it) },
                             )
@@ -439,7 +451,7 @@ fun App() {
                                 onInputChange = { chatInput = it },
                                 loading = chatLoading,
                                 onSend = { sendMessage() },
-                                actionBusyId = actionBusyId,
+                                actionBusyIds = actionBusyIds,
                                 onConfirm = { confirmAction(it) },
                                 onCancel = { cancelAction(it) },
                             )
@@ -821,7 +833,7 @@ private fun ChatPanel(
     onInputChange: (String) -> Unit,
     loading: Boolean,
     onSend: () -> Unit,
-    actionBusyId: String?,
+    actionBusyIds: Set<String>,
     onConfirm: (PendingAction) -> Unit,
     onCancel: (PendingAction) -> Unit,
 ) {
@@ -843,7 +855,8 @@ private fun ChatPanel(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "Агент сам выбирает инструменты · изменения — только после подтверждения",
+                    text = "RAG-контекст из заметок + инструменты · изменения — только после подтверждения, " +
+                        "несколько карточек можно подтверждать параллельно",
                     style = MaterialTheme.typography.bodySmall,
                     color = SbColors.TextMuted,
                 )
@@ -860,7 +873,7 @@ private fun ChatPanel(
                 MessagesContent(
                     messages = messages,
                     loading = loading,
-                    actionBusyId = actionBusyId,
+                    actionBusyIds = actionBusyIds,
                     onConfirm = onConfirm,
                     onCancel = onCancel,
                 )
@@ -873,7 +886,7 @@ private fun ChatPanel(
                 MessagesContent(
                     messages = messages,
                     loading = loading,
-                    actionBusyId = actionBusyId,
+                    actionBusyIds = actionBusyIds,
                     onConfirm = onConfirm,
                     onCancel = onCancel,
                 )
@@ -922,14 +935,14 @@ private fun ChatPanel(
 private fun MessagesContent(
     messages: List<UiChatMessage>,
     loading: Boolean,
-    actionBusyId: String?,
+    actionBusyIds: Set<String>,
     onConfirm: (PendingAction) -> Unit,
     onCancel: (PendingAction) -> Unit,
 ) {
     messages.forEach { message ->
         MessageCard(
             message = message,
-            actionBusyId = actionBusyId,
+            actionBusyIds = actionBusyIds,
             onConfirm = onConfirm,
             onCancel = onCancel,
         )
@@ -953,12 +966,12 @@ private fun MessagesContent(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
-                        text = "Агент думает и при необходимости вызывает инструменты…",
+                        text = "Агент ищет RAG-контекст, думает и вызывает инструменты…",
                         color = SbColors.AccentSoft,
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
-                        text = "Изменяющие инструменты остановятся на карточке подтверждения",
+                        text = "Изменяющие инструменты встанут в очередь карточек подтверждения",
                         color = SbColors.TextMuted,
                         style = MaterialTheme.typography.labelSmall,
                     )
@@ -971,7 +984,7 @@ private fun MessagesContent(
 @Composable
 private fun MessageCard(
     message: UiChatMessage,
-    actionBusyId: String?,
+    actionBusyIds: Set<String>,
     onConfirm: (PendingAction) -> Unit,
     onCancel: (PendingAction) -> Unit,
 ) {
@@ -1040,6 +1053,20 @@ private fun MessageCard(
                 style = MaterialTheme.typography.bodyMedium,
             )
 
+            message.ragQuery?.let { query ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(SbColors.BorderSoft),
+                )
+                RagPanel(
+                    query = query,
+                    mode = message.ragMode ?: "lexical",
+                    sources = message.sources,
+                )
+            }
+
             if (message.toolCalls.isNotEmpty()) {
                 Box(
                     modifier = Modifier
@@ -1058,31 +1085,24 @@ private fun MessageCard(
                 }
             }
 
-            message.pendingAction?.let { action ->
-                PendingActionCard(
-                    action = action,
-                    busy = actionBusyId != null,
-                    isBusyThis = actionBusyId == action.id,
-                    onConfirm = { onConfirm(action) },
-                    onCancel = { onCancel(action) },
-                )
-            }
-
-            if (message.sources.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(SbColors.BorderSoft),
-                )
-                Text(
-                    text = "Источники RAG (${message.sources.size})",
-                    color = SbColors.AccentSoft,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                message.sources.forEach { source ->
-                    SourceRow(source = source)
+            if (message.pendingActions.isNotEmpty()) {
+                if (message.pendingActions.size > 1) {
+                    Text(
+                        text = "Ожидают подтверждения: ${message.pendingActions.size} · каждую карточку можно " +
+                            "подтвердить или отменить независимо",
+                        color = SbColors.AccentSoft,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                message.pendingActions.forEach { action ->
+                    val busy = action.id in actionBusyIds
+                    PendingActionCard(
+                        action = action,
+                        busy = busy,
+                        onConfirm = { onConfirm(action) },
+                        onCancel = { onCancel(action) },
+                    )
                 }
             }
 
@@ -1181,10 +1201,81 @@ private fun ToolCallRow(index: Int, call: ToolCallInfo) {
 }
 
 @Composable
+private fun RagPanel(
+    query: String,
+    mode: String,
+    sources: List<SourceRef>,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = Color(0xFF171F2B),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, SbColors.AccentSoft.copy(alpha = 0.65f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    color = SbColors.Accent,
+                    shape = RoundedCornerShape(6.dp),
+                ) {
+                    Text(
+                        text = "RAG",
+                        color = Color(0xFF1B1000),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "RAG-поиск по заметкам → контекст в системном промпте",
+                    color = SbColors.AccentSoft,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = mode,
+                    color = SbColors.TextMuted,
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+            Text(
+                text = "Запрос для поиска: «$query»",
+                color = SbColors.TextSecondary,
+                style = MaterialTheme.typography.labelSmall,
+            )
+            if (sources.isEmpty()) {
+                Text(
+                    text = "Совпадений в чанках заметок не найдено — модель отвечает без RAG-фрагментов.",
+                    color = SbColors.Warning,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            } else {
+                Text(
+                    text = "Найдено фрагментов: ${sources.size}. Они добавлены в промпт модели как источник фактов:",
+                    color = SbColors.Success,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                sources.forEach { source ->
+                    SourceRow(source = source)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PendingActionCard(
     action: PendingAction,
     busy: Boolean,
-    isBusyThis: Boolean,
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -1235,7 +1326,7 @@ private fun PendingActionCard(
                         contentColor = Color(0xFF1B1000),
                     ),
                 ) {
-                    Text(if (isBusyThis) "Выполняю…" else "Подтвердить")
+                    Text(if (busy) "Выполняю…" else "Подтвердить")
                 }
                 OutlinedButton(
                     onClick = onCancel,
@@ -1278,7 +1369,11 @@ private fun SourceRow(source: SourceRef) {
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = "note ${source.noteId.take(8)}",
+                    text = if (source.score > 0.0) {
+                        "score ${(source.score * 10).toInt() / 10.0} · note ${source.noteId.take(8)}"
+                    } else {
+                        "note ${source.noteId.take(8)}"
+                    },
                     color = SbColors.TextMuted,
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.labelSmall,
@@ -1288,7 +1383,7 @@ private fun SourceRow(source: SourceRef) {
                 text = source.snippet,
                 color = SbColors.TextSecondary,
                 style = MaterialTheme.typography.labelSmall,
-                maxLines = 3,
+                maxLines = 4,
                 overflow = TextOverflow.Ellipsis,
             )
         }

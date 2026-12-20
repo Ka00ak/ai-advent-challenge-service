@@ -63,6 +63,10 @@ class MockLlmClient : LlmClient {
             if (isFindIntent(lower)) {
                 return searchCall(extractQuery(userText), promptEstimate)
             }
+            val bulk = parseBulkCreate(userText)
+            if (bulk != null) {
+                return bulkCreateCall(bulk, promptEstimate)
+            }
             val spec = parseCreateSpec(userText)
             if (spec == null) {
                 return finalResponse(
@@ -120,6 +124,32 @@ class MockLlmClient : LlmClient {
         val data = parsed.get("data")
         val lastUserIndex = messages.indexOfLast { it.role == "user" }
         val userText = if (lastUserIndex >= 0) messages[lastUserIndex].content else ""
+
+        val dataObject = data as? JsonObject
+        val pendingStatus = dataObject?.get("status")?.jsonPrimitive?.contentOrNull
+        if (pendingStatus == "pending_confirmation") {
+            val pendingMessages = pendingToolMessages(messages)
+            val pendingCreates = pendingMessages.count { it.name == "create_note" }
+            if (pendingCreates > 1) {
+                return finalResponse(
+                    "Подготовил заметок к созданию: $pendingCreates. " +
+                        "Подтвердите или отмените каждую карточку — действия выполняются независимо.",
+                    promptEstimate,
+                )
+            }
+            if (pendingMessages.size > 1) {
+                return finalResponse(
+                    "Подготовил действий к подтверждению: ${pendingMessages.size}. " +
+                        "Подтвердите или отмените каждую карточку — действия выполняются независимо.",
+                    promptEstimate,
+                )
+            }
+            val summary = dataObject["summary"]?.jsonPrimitive?.contentOrNull ?: "изменение"
+            return finalResponse(
+                "Нужно ваше подтверждение: $summary. Подтвердить действие?",
+                promptEstimate,
+            )
+        }
 
         return when (toolName) {
             "search_notes" -> {
@@ -219,6 +249,82 @@ class MockLlmClient : LlmClient {
         return toolCall("count_notes", JsonObject(map), promptEstimate)
     }
 
+    private fun pendingToolMessages(messages: List<LlmMessage>): List<LlmMessage> {
+        val lastAssistantIndex = messages.indexOfLast { it.role == "assistant" && it.toolCalls.isNotEmpty() }
+        val tail = if (lastAssistantIndex >= 0) messages.drop(lastAssistantIndex + 1) else messages
+        return tail.filter { msg ->
+            msg.role == "tool" &&
+                msg.content.contains("\"pending_confirmation\"") &&
+                msg.content.contains("\"executed\":false")
+        }
+    }
+
+    private fun parseBulkCreate(text: String): BulkCreateSpec? {
+        val match = Regex(
+            "(?iu)(?:создай|создать|сгенерируй|запиши|добавь)\\s+(\\d+|несколько)\\s+замет(?:ок|ки|ку|ку|ок)?(.*)$",
+        ).find(text) ?: return null
+        val rawCount = match.groupValues[1].lowercase()
+        val requested = if (rawCount == "несколько") 5 else rawCount.toIntOrNull() ?: return null
+        if (requested < 2) return null
+        val count = requested.coerceAtMost(MAX_BULK_NOTES)
+        var topic = match.groupValues[2].trim().trim(':', '-', '—').trim()
+        topic = topic.replace(
+            Regex("(?iu)^(?:на\\s+тему|про|по|о|об|насч[её]т)\\s+"),
+            "",
+        ).trim().trim('"', '«', '»', '.', '!', '?')
+        return BulkCreateSpec(count, topic.takeIf { it.isNotBlank() })
+    }
+
+    private fun bulkCreateCall(bulk: BulkCreateSpec, promptEstimate: Int): LlmResponse {
+        val aspectList = listOf(
+            "Идея и цель" to "Сформулировать главную идею и цель",
+            "План действий" to "Разбить работу на понятные шаги",
+            "Чек-лист" to "Составить список обязательных дел",
+            "Ресурсы" to "Перечислить нужные материалы и инструменты",
+            "Сроки" to "Определить ключевые даты и дедлайны",
+            "Бюджет" to "Оценить расходы и ограничения",
+            "Риски" to "Отметить возможные сложности и способы их избежать",
+            "Вопросы" to "Записать открытые вопросы",
+            "Идеи для улучшения" to "Придумать варианты улучшения",
+            "Примеры" to "Собрать примеры и ссылки",
+            "Решения" to "Зафиксировать принятые решения",
+            "Итоги" to "Подвести итоги и следующие шаги",
+        )
+        val topicLabel = bulk.topic ?: "общая тема"
+        val calls = (1..bulk.count).map { number ->
+            val aspect = aspectList[(number - 1) % aspectList.size]
+            val title = if (bulk.topic != null) {
+                "${bulk.topic.take(70)}: ${aspect.first}"
+            } else {
+                "Заметка $number: ${aspect.first}"
+            }
+            val body = "${aspect.second} по теме «$topicLabel».\n\n" +
+                "Черновик №$number, подготовлен агентом и ждёт подтверждения."
+            val args = JsonObject(
+                mapOf(
+                    "title" to JsonPrimitive(title),
+                    "body" to JsonPrimitive(body),
+                    "tags" to JsonArray(listOf(JsonPrimitive("черновики"))),
+                ),
+            )
+            val arguments = json.encodeToString(JsonObject.serializer(), args)
+            LlmToolCall(
+                id = UUID.randomUUID().toString(),
+                name = "create_note",
+                arguments = arguments,
+            )
+        }
+        val completion = calls.sumOf { estimateTokens(it.arguments) }
+        return LlmResponse(
+            content = "",
+            toolCalls = calls,
+            model = "mock",
+            mode = "mock",
+            promptTokens = promptEstimate,
+            completionTokens = completion,
+        )
+    }
+
     private fun createNoteCall(spec: NoteSpec, promptEstimate: Int): LlmResponse {
         val args = JsonObject(
             mapOf(
@@ -267,7 +373,7 @@ class MockLlmClient : LlmClient {
 
     private fun isCreateIntent(lower: String): Boolean {
         val hasVerb = containsAny(lower, "создай", "создать", "запиши", "добавь", "новая заметка")
-        val hasNote = lower.contains("заметк")
+        val hasNote = lower.contains("замет")
         return hasVerb && hasNote
     }
 
@@ -408,4 +514,13 @@ class MockLlmClient : LlmClient {
         val body: String,
         val tags: List<String>,
     )
+
+    private data class BulkCreateSpec(
+        val count: Int,
+        val topic: String?,
+    )
+
+    companion object {
+        private const val MAX_BULK_NOTES = 12
+    }
 }

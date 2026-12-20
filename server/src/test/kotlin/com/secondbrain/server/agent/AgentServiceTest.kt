@@ -87,6 +87,10 @@ class AgentServiceTest {
             assertTrue(pending.summary.contains("Итог"))
             assertEquals(2, env.notes.countActive(DEFAULT_USER_ID), "мутация не должна выполняться до подтверждения")
             assertTrue(response.sources.isNotEmpty(), "RAG должен вернуть источники по запросу")
+            assertEquals("lexical", response.ragMode)
+            assertEquals("Найди заметки про Альфа и создай заметку с итогом", response.ragQuery)
+            assertTrue(response.sources.all { it.score > 0.0 }, "RAG-источники должны содержать score")
+            assertEquals(response.pendingActions.single(), response.pendingAction)
 
             val confirmed = env.agent.confirm(DEFAULT_USER_ID, pending.id)
             assertTrue(confirmed.answer.contains("Готово"))
@@ -277,6 +281,145 @@ class AgentServiceTest {
             val response = env.agent.chat(DEFAULT_USER_ID, AiChatRequest("Сколько заметок?", client = "web"))
             assertTrue(response.answer.contains("Инструмент вернул ошибку"))
             assertTrue(response.answer.contains("count_notes"))
+        } finally {
+            env.close()
+        }
+    }
+
+    @Test
+    fun createsManyPendingNotesInOneTurnAndConfirmsAllIndependently() = runBlocking {
+        val env = Env()
+        try {
+            val response = env.agent.chat(
+                DEFAULT_USER_ID,
+                AiChatRequest("Создай 10 заметок на тему «Планирование отпуска»", client = "web"),
+            )
+            assertEquals(10, response.pendingActions.size)
+            assertEquals(response.pendingActions.first(), response.pendingAction)
+            assertEquals(10, response.toolCalls.count { it.tool == "create_note" && it.status == "pending_confirmation" })
+            assertEquals(0, env.notes.countActive(DEFAULT_USER_ID), "до подтверждения заметки не создаются")
+            assertTrue(response.answer.contains("10"), "ответ должен сообщать о количестве карточек: ${response.answer}")
+
+            for (action in response.pendingActions) {
+                val confirmed = env.agent.confirm(DEFAULT_USER_ID, action.id)
+                assertEquals("executed", confirmed.toolCalls.single().status)
+            }
+            assertEquals(10, env.notes.countActive(DEFAULT_USER_ID))
+            assertTrue(
+                env.notes.list().all { it.tags.contains("черновики") },
+                "все созданные заметки должны быть результатом пакетного сценария",
+            )
+        } finally {
+            env.close()
+        }
+    }
+
+    @Test
+    fun multiplePendingActionsCanBeConfirmedAndCancelledIndependently() = runBlocking {
+        val env = Env()
+        try {
+            val response = env.agent.chat(
+                DEFAULT_USER_ID,
+                AiChatRequest("Создай 4 заметки про проект Альфа", client = "android"),
+            )
+            assertEquals(4, response.pendingActions.size)
+            val (first, second, third, fourth) = response.pendingActions
+
+            assertEquals("executed", env.agent.confirm(DEFAULT_USER_ID, first.id).toolCalls.single().status)
+            assertEquals("executed", env.agent.confirm(DEFAULT_USER_ID, third.id).toolCalls.single().status)
+            assertEquals("cancelled", env.agent.cancel(DEFAULT_USER_ID, second.id).toolCalls.single().status)
+            assertEquals(2, env.notes.countActive(DEFAULT_USER_ID))
+
+            assertTrue(env.agent.confirm(DEFAULT_USER_ID, second.id).answer.contains("уже обработано"))
+            assertEquals("executed", env.agent.confirm(DEFAULT_USER_ID, fourth.id).toolCalls.single().status)
+            assertEquals(3, env.notes.countActive(DEFAULT_USER_ID))
+        } finally {
+            env.close()
+        }
+    }
+
+    @Test
+    fun loopContinuesAfterPendingActionUntilModelFinishes() = runBlocking {
+        val fake = ScriptedLlm(
+            listOf(
+                LlmResponse(
+                    content = "",
+                    toolCalls = listOf(
+                        LlmToolCall(id = "c1", name = "create_note", arguments = """{"title":"Первая","body":"A"}"""),
+                    ),
+                    model = "fake",
+                    mode = "live",
+                ),
+                LlmResponse(
+                    content = "",
+                    toolCalls = listOf(
+                        LlmToolCall(id = "c2", name = "create_note", arguments = """{"title":"Вторая","body":"B"}"""),
+                    ),
+                    model = "fake",
+                    mode = "live",
+                ),
+                LlmResponse(
+                    content = "Подготовил две заметки к подтверждению.",
+                    model = "fake",
+                    mode = "live",
+                ),
+            ),
+        )
+        val env = Env(llm = fake)
+        try {
+            val response = env.agent.chat(DEFAULT_USER_ID, AiChatRequest("Создай две заметки", client = "web"))
+            assertEquals(2, response.pendingActions.size)
+            assertEquals(2, response.toolCalls.count { it.status == "pending_confirmation" })
+            assertEquals(0, env.notes.countActive(DEFAULT_USER_ID))
+            assertEquals("Подготовил две заметки к подтверждению.", response.answer)
+            assertEquals(3, fake.calls.size)
+            val lastToolMessage = fake.calls.last().messages.last { it.role == "tool" }
+            assertTrue(lastToolMessage.content.contains("pending_confirmation"))
+        } finally {
+            env.close()
+        }
+    }
+
+    @Test
+    fun nudgesModelWhenItStopsBeforeRequestedNoteCount() = runBlocking {
+        val fake = ScriptedLlm(
+            listOf(
+                LlmResponse(
+                    content = "",
+                    toolCalls = listOf(
+                        LlmToolCall(id = "c1", name = "create_note", arguments = """{"title":"Одна","body":"A"}"""),
+                    ),
+                    model = "fake",
+                    mode = "live",
+                ),
+                LlmResponse(
+                    content = "Готова одна заметка.",
+                    model = "fake",
+                    mode = "live",
+                ),
+                LlmResponse(
+                    content = "",
+                    toolCalls = listOf(
+                        LlmToolCall(id = "c2", name = "create_note", arguments = """{"title":"Две","body":"B"}"""),
+                    ),
+                    model = "fake",
+                    mode = "live",
+                ),
+                LlmResponse(
+                    content = "Готовы две заметки.",
+                    model = "fake",
+                    mode = "live",
+                ),
+            ),
+        )
+        val env = Env(llm = fake)
+        try {
+            val response = env.agent.chat(DEFAULT_USER_ID, AiChatRequest("Создай 2 заметки на тему тест", client = "web"))
+            assertEquals(2, response.pendingActions.size)
+            assertEquals("Готовы две заметки.", response.answer)
+            assertEquals(4, fake.calls.size)
+            val nudge = fake.calls[2].messages.last { it.role == "user" && it.content.contains("Не останавливайся") }
+            assertTrue(nudge.content.contains("Уже подготовлено карточек create_note: 1"))
         } finally {
             env.close()
         }

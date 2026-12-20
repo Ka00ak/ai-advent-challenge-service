@@ -90,11 +90,14 @@ data class AiChatResponse(
     val mode: String,
     val toolCalls: List<ToolCallInfo> = emptyList(),
     val pendingAction: PendingAction? = null,
+    val pendingActions: List<PendingAction> = emptyList(),
     val sources: List<SourceRef> = emptyList(),
     val promptTokens: Int = 0,
     val completionTokens: Int = 0,
     val latencyMs: Long = 0,
     val contextNotes: Int = 0,
+    val ragMode: String = "lexical",
+    val ragQuery: String = "",
 )
 
 @Serializable
@@ -122,6 +125,7 @@ data class SourceRef(
     val noteId: String,
     val title: String,
     val snippet: String,
+    val score: Double = 0.0,
 )
 
 @Serializable
@@ -129,6 +133,11 @@ data class ApiError(
     val code: String,
     val message: String,
 )
+
+class ApiException(
+    val code: String,
+    override val message: String,
+) : Exception(message)
 
 @Serializable
 data class MonitoringSummary(
