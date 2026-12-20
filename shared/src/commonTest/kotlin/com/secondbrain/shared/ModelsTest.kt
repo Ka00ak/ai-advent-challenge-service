@@ -61,13 +61,24 @@ class ModelsTest {
                 arguments = """{"title":"Итог","body":"","tags":[]}""",
                 expiresAt = "2026-01-01T10:10:00Z",
             ),
+            pendingActions = listOf(
+                PendingAction(
+                    id = "act-1",
+                    tool = "create_note",
+                    summary = "Создать заметку «Итог»",
+                    arguments = """{"title":"Итог","body":"","tags":[]}""",
+                    expiresAt = "2026-01-01T10:10:00Z",
+                ),
+            ),
             sources = listOf(
-                SourceRef(noteId = "n-1", title = "Идея", snippet = "Записать мысль"),
+                SourceRef(noteId = "n-1", title = "Идея", snippet = "Записать мысль", score = 2.5),
             ),
             promptTokens = 10,
             completionTokens = 5,
             latencyMs = 42,
             contextNotes = 1,
+            ragMode = "lexical",
+            ragQuery = "Что у меня про идею?",
         )
         val encoded = json.encodeToString(AiChatResponse.serializer(), original)
         val decoded = json.decodeFromString(AiChatResponse.serializer(), encoded)

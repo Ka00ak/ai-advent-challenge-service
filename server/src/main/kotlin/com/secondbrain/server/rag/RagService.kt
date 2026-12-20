@@ -81,6 +81,7 @@ data class RagHit(
         noteId = noteId,
         title = title,
         snippet = content.replace(Regex("\\s+"), " ").take(220),
+        score = score,
     )
 }
 

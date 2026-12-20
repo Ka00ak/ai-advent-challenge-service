@@ -77,6 +77,32 @@ class ConversationStore(private val db: SqliteDatabase) {
                 }
             }
         }
+
+    suspend fun recentUserMessages(
+        userId: String,
+        since: Instant,
+        limit: Int = 100,
+    ): List<String> = db.withConnection { conn ->
+        conn.prepareStatement(
+            """
+            SELECT m.content
+            FROM messages m
+            JOIN conversations c ON c.id = m.conversation_id
+            WHERE c.user_id = ? AND m.role = 'user' AND m.created_at >= ?
+            ORDER BY m.id DESC
+            LIMIT ?
+            """.trimIndent(),
+        ).use { st ->
+            st.setString(1, userId)
+            st.setString(2, since.toString())
+            st.setInt(3, limit)
+            st.executeQuery().use { rs ->
+                val result = mutableListOf<String>()
+                while (rs.next()) result += rs.getString("content")
+                result
+            }
+        }
+    }
 }
 
 data class StoredPendingAction(
@@ -241,18 +267,43 @@ data class AiRunRecord(
     val latencyMs: Long,
     val toolCount: Int,
     val error: String?,
+    val costUsd: Double = 0.0,
+    val status: String = "ok",
+    val errorCode: String? = null,
+    val llmCalls: Int = 0,
+    val llmRetries: Int = 0,
+    val repeated: Boolean = false,
+)
+
+data class LlmCallRecord(
+    val step: Int,
+    val attempt: Int,
+    val isRetry: Boolean,
+    val model: String,
+    val mode: String,
+    val promptTokens: Int,
+    val completionTokens: Int,
+    val costUsd: Double,
+    val latencyMs: Long,
+    val status: String,
+    val errorCode: String? = null,
 )
 
 class AiRunStore(private val db: SqliteDatabase) {
-    suspend fun saveRun(record: AiRunRecord, toolCalls: List<ToolCallInfo>) {
+    suspend fun saveRun(
+        record: AiRunRecord,
+        toolCalls: List<ToolCallInfo>,
+        llmCalls: List<LlmCallRecord> = emptyList(),
+    ) {
         val now = Instant.now().toString()
         db.transaction { conn ->
             conn.prepareStatement(
                 """
                 INSERT INTO ai_runs(
                     id, user_id, conversation_id, request_id, client, model, mode,
-                    prompt_tokens, completion_tokens, latency_ms, tool_count, error, created_at
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    prompt_tokens, completion_tokens, latency_ms, tool_count, error, created_at,
+                    cost_usd, status, error_code, llm_calls, llm_retries, repeated
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """.trimIndent(),
             ).use { st ->
                 st.setString(1, record.id)
@@ -268,12 +319,19 @@ class AiRunStore(private val db: SqliteDatabase) {
                 st.setInt(11, record.toolCount)
                 st.setString(12, record.error)
                 st.setString(13, now)
+                st.setDouble(14, record.costUsd)
+                st.setString(15, record.status)
+                st.setString(16, record.errorCode)
+                st.setInt(17, record.llmCalls)
+                st.setInt(18, record.llmRetries)
+                st.setInt(19, if (record.repeated) 1 else 0)
                 st.executeUpdate()
             }
             conn.prepareStatement(
                 """
-                INSERT INTO tool_calls(run_id, tool_name, arguments, status, result_summary, duration_ms, created_at)
-                VALUES(?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO tool_calls(
+                    run_id, tool_name, arguments, status, result_summary, duration_ms, created_at, error_code
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
                 """.trimIndent(),
             ).use { st ->
                 for (call in toolCalls) {
@@ -284,9 +342,39 @@ class AiRunStore(private val db: SqliteDatabase) {
                     st.setString(5, call.resultSummary)
                     st.setLong(6, call.durationMs)
                     st.setString(7, now)
+                    st.setString(8, call.errorCode)
                     st.addBatch()
                 }
                 st.executeBatch()
+            }
+            if (llmCalls.isNotEmpty()) {
+                conn.prepareStatement(
+                    """
+                    INSERT INTO llm_calls(
+                        run_id, step, attempt, is_retry, model, mode,
+                        prompt_tokens, completion_tokens, cost_usd, latency_ms,
+                        status, error_code, created_at
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """.trimIndent(),
+                ).use { st ->
+                    for (call in llmCalls) {
+                        st.setString(1, record.id)
+                        st.setInt(2, call.step)
+                        st.setInt(3, call.attempt)
+                        st.setInt(4, if (call.isRetry) 1 else 0)
+                        st.setString(5, call.model)
+                        st.setString(6, call.mode)
+                        st.setInt(7, call.promptTokens)
+                        st.setInt(8, call.completionTokens)
+                        st.setDouble(9, call.costUsd)
+                        st.setLong(10, call.latencyMs)
+                        st.setString(11, call.status)
+                        st.setString(12, call.errorCode)
+                        st.setString(13, now)
+                        st.addBatch()
+                    }
+                    st.executeBatch()
+                }
             }
         }
     }

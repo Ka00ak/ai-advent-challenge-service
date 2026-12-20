@@ -8,6 +8,8 @@ object ApiRoutes {
     const val AI_CHAT = "/api/ai/chat"
     const val NOTES = "/api/notes"
     const val TAGS = "/api/tags"
+    const val MONITORING_OVERVIEW = "/api/monitoring/overview"
+    const val MONITORING_ASK = "/api/monitoring/ask"
 
     fun note(id: String): String = "$NOTES/$id"
     fun archiveNote(id: String): String = "$NOTES/$id/archive"
@@ -88,11 +90,14 @@ data class AiChatResponse(
     val mode: String,
     val toolCalls: List<ToolCallInfo> = emptyList(),
     val pendingAction: PendingAction? = null,
+    val pendingActions: List<PendingAction> = emptyList(),
     val sources: List<SourceRef> = emptyList(),
     val promptTokens: Int = 0,
     val completionTokens: Int = 0,
     val latencyMs: Long = 0,
     val contextNotes: Int = 0,
+    val ragMode: String = "lexical",
+    val ragQuery: String = "",
 )
 
 @Serializable
@@ -103,6 +108,7 @@ data class ToolCallInfo(
     val status: String,
     val resultSummary: String? = null,
     val durationMs: Long = 0,
+    val errorCode: String? = null,
 )
 
 @Serializable
@@ -119,10 +125,125 @@ data class SourceRef(
     val noteId: String,
     val title: String,
     val snippet: String,
+    val score: Double = 0.0,
 )
 
 @Serializable
 data class ApiError(
     val code: String,
     val message: String,
+)
+
+class ApiException(
+    val code: String,
+    override val message: String,
+) : Exception(message)
+
+@Serializable
+data class MonitoringSummary(
+    val from: String,
+    val to: String,
+    val requests: Int,
+    val okRequests: Int,
+    val degradedRequests: Int,
+    val errorRequests: Int,
+    val errorRate: Double,
+    val promptTokens: Long,
+    val completionTokens: Long,
+    val totalTokens: Long,
+    val costUsd: Double,
+    val avgLatencyMs: Double,
+    val p50LatencyMs: Long,
+    val p95LatencyMs: Long,
+    val llmCalls: Int,
+    val llmRetries: Int,
+    val repeatedRequests: Int,
+    val toolCalls: Int,
+    val toolErrors: Int,
+)
+
+@Serializable
+data class MonitoringRunItem(
+    val requestId: String,
+    val conversationId: String? = null,
+    val client: String,
+    val model: String,
+    val mode: String,
+    val status: String,
+    val errorCode: String? = null,
+    val error: String? = null,
+    val promptTokens: Int,
+    val completionTokens: Int,
+    val costUsd: Double,
+    val latencyMs: Long,
+    val toolCount: Int,
+    val llmCalls: Int,
+    val llmRetries: Int,
+    val repeated: Boolean = false,
+    val createdAt: String,
+)
+
+@Serializable
+data class MonitoringTopResponse(
+    val metric: String,
+    val items: List<MonitoringRunItem>,
+)
+
+@Serializable
+data class ToolUsageItem(
+    val tool: String,
+    val calls: Int,
+    val errors: Int,
+    val errorRate: Double,
+    val avgDurationMs: Double,
+    val maxDurationMs: Long,
+)
+
+@Serializable
+data class MonitoringToolsResponse(
+    val items: List<ToolUsageItem>,
+)
+
+@Serializable
+data class ErrorBreakdownItem(
+    val source: String,
+    val status: String,
+    val errorCode: String,
+    val count: Int,
+    val sampleRequestId: String? = null,
+    val sampleMessage: String? = null,
+)
+
+@Serializable
+data class MonitoringErrorsResponse(
+    val items: List<ErrorBreakdownItem>,
+)
+
+@Serializable
+data class MonitoringOverviewResponse(
+    val period: String,
+    val summary: MonitoringSummary,
+    val topCost: List<MonitoringRunItem>,
+    val topLatency: List<MonitoringRunItem>,
+    val tools: List<ToolUsageItem>,
+    val errors: List<ErrorBreakdownItem>,
+    val generatedAt: String,
+    val observerConfigured: Boolean = false,
+    val observerOnline: Boolean = false,
+)
+
+@Serializable
+data class ObserverAskRequest(
+    val question: String,
+    val period: String = "24h",
+)
+
+@Serializable
+data class ObserverAskResponse(
+    val answer: String,
+    val toolsUsed: List<String> = emptyList(),
+    val evidence: List<String> = emptyList(),
+    val model: String = "mock",
+    val mode: String = "mock",
+    val period: String = "24h",
 )

@@ -8,7 +8,7 @@
 |---|---|---|
 | 31 | Каркас сервиса | Готово: KMP-монорепа `second-brain`, Ktor + DeepSeek/mock, заметки + AI-вопрос, wasm + Android, CI/CD на VPS |
 | 32 | Агент внутри продукта + RAG | Postgres для заметок, агент с инструментами, подтверждение изменений, RAG-поиск |
-| 33 | Мониторинг + агент-наблюдатель | `ai_runs`, Prometheus/Grafana (и Sentry/Langfuse по желанию), агент-аналитик, отчёты и алерты |
+| 33 | Мониторинг + агент-наблюдатель | Готово: `ai_runs`/`llm_calls`, Prometheus/Grafana, вкладка «Мониторинг», observer-агент, отчёты и алерты в Telegram |
 | 34 | Надёжность и стоимость | Кэш, дешёвый роутинг, лимиты/бюджет, очередь, таймауты, деградация, нагрузочный тест |
 | 35 | Свободный день | Telegram-бот для быстрого захвата мыслей + голосовые → заметки и/или недельный дайджест со связями |
 
@@ -74,9 +74,20 @@
 
 ---
 
-## День 33 — мониторинг и агент-наблюдатель
+## День 33 — мониторинг и агент-наблюдатель (готово)
 
 Цель дня: мониторинг разворачивается вместе с сервисом тем же `docker compose`, а агент сам читает метрики и присылает сводки.
+
+Реализовано:
+- SQLite миграция v2: `ai_runs` (стоимость, статус `ok/degraded/error`, `error_code`, `llm_calls`, `llm_retries`, `repeated`), таблица `llm_calls`, `error_code` у `tool_calls`;
+- минимальный ретрай LLM (429/5xx/сеть) + учёт повторных запросов пользователя за 10 минут (в т.ч. между диалогами);
+- `MetricsRegistry` и `GET /metrics` (Prometheus): запросы/ошибки, токены, стоимость, гистограммы латентности и tool calls, ретраи, повторы, `up`/DB;
+- внутренний read-only API `/internal/analytics/*` (`summary`, `top`, `tools`, `errors`, `runs/{requestId}`) с токеном;
+- отдельный модуль `observer`: клиенты Prometheus HTTP API и analytics API, инструменты `metrics_summary`, `top_requests`, `tool_usage`, `errors_breakdown`, `prometheus_query/range`, `budget_status`, LLM tool-loop + детерминированный mock/fallback;
+- сводка по расписанию (`REPORT_AT`/`REPORT_INTERVAL_MINUTES`), алерты (всплеск ошибок, дневной бюджет, `app down`) с cooldown/recovery, Telegram long-polling бот для вопросов;
+- `deploy/docker-compose.yml`: `app`, `observer`, `prometheus`, `grafana` (provisioned datasource и дашборд), `caddy` с блокировкой `/metrics` и `/internal/*`; CI собирает и деплоит observer и monitoring-конфиги;
+- в веб-UI добавлена вкладка «Мониторинг»: живые метрики, топы запросов, ошибки, инструменты и чат с агентом-наблюдателем (Evidence + toolsUsed);
+- тесты сервера, observer и обновлённый README со сценарием демо и проверки поломок.
 
 ### 1. Метрики и трейсы
 - Заполнять `ai_runs`: `request_id`, модель, токены prompt/completion, стоимость, латентность, количество и имена tool calls, ошибки, повторы, кэш-хит, пользователь, тип сценария. Писать для каждого запроса к модели (сейчас `AiService` считает токены/латентность только в ответе, без сохранения).
