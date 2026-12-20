@@ -206,4 +206,6 @@ Workflow лежит в `.github/workflows/deploy.yml` и рассчитан на
 
 ### 🔥 День 31. Свой сервис с нуля
 
+[31-01.webm](https://github.com/user-attachments/assets/3a28eab7-3ada-4c51-9a7e-e5fcc24c1ca4)
+
 https://github.com/user-attachments/assets/5470ab8c-ff2f-4afa-ac88-4ced20866a75
