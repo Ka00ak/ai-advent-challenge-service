@@ -25,7 +25,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "day31-hello"
+rootProject.name = "second-brain"
 
 include(":shared")
 include(":server")

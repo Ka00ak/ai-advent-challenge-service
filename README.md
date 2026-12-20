@@ -1,33 +1,55 @@
-# Day 31 · «Второй мозг» · Hello World
+# «Второй мозг»
 
-Каркас монорепы для сервиса «Второй мозг» на Kotlin Multiplatform:
-общие контракты и API-клиент, Ktor-бэкенд с вызовом AI, общий Compose UI для веба и Android.
+Минимальный MVP сервиса личных заметок с AI-помощником на Kotlin Multiplatform:
+общие контракты и API-клиент, Ktor-бэкенд с доменным ядром заметок и вызовом AI,
+общий Compose UI для веба и Android.
 
 ```
-31/
-  shared/       KMP: DTO, ApiRoutes, ApiClient (Ktor Client), платформенные expect/actual
-  server/       Ktor JVM: /api/health, /api/ai/hello, вызов DeepSeek или mock-режим
-  composeApp/   Compose Multiplatform: commonMain UI, androidMain, wasmJsMain
-  deploy/       Dockerfile, docker-compose.yml, Caddyfile, bootstrap.sh, .env.example
-  .github/      GitHub Actions: тесты, wasm, APK, сборка образа и деплой на VPS
+shared/       KMP: DTO, ApiRoutes, ApiClient, платформенные expect/actual
+server/       Ktor JVM: доменное ядро заметок, REST API, вызов DeepSeek или mock-режим
+composeApp/   Compose Multiplatform: общий UI для wasm и Android
+deploy/       Dockerfile, docker-compose.yml, Caddyfile, bootstrap.sh, .env.example
+.github/      GitHub Actions: тесты, wasm, APK, сборка образа и деплой на VPS
 ```
 
-Один и тот же запрос `HelloRequest` проходит через все три слоя:
+Один и тот же сценарий работы с заметками и AI проходит через все три слоя:
 
 ```
 Web (wasmJs) ─┐
-              ├─ shared.ApiClient ──▶ Ktor server /api/ai/hello ──▶ DeepSeek (или mock)
+              ├─ shared.ApiClient ──▶ Ktor server /api/notes + /api/ai/ask ──▶ DeepSeek (или mock)
 Android ──────┘
 ```
 
 ## Что уже работает
 
-- `GET /api/health` — статус сервиса и режим AI (`mock` / `live`).
-- `POST /api/ai/hello` — одна AI-фича, доступная из веба и Android.
-- Если `DEEPSEEK_API_KEY` не задан, сервер отвечает детерминированным mock-ответом.
-- Если ключ задан, сервер вызывает OpenAI-совместимый DeepSeek API (`/chat/completions`);
-  ключ читается только на сервере и в клиенты не попадает.
-- VPS-статику сервер умеет раздавать сам (`WEB_DIR`), а в Docker перед ним стоит Caddy.
+- **Заметки**: создание, просмотр, поиск, фильтр по тегу, архивирование, удаление.
+- **Доменное ядро** (`server/.../domain`): сущности `Note`/`NoteDraft`/`NoteFilter`,
+  валидация и нормализация тегов, `NoteService`, интерфейс `NoteRepository`
+  и потокобезопасная in-memory реализация. На дне 32 репозиторий заменяется
+  на Postgres без изменения доменного слоя и API.
+- **AI-помощник**: `POST /api/ai/ask` получает вопрос и контекст заметок
+  пользователя. Без `DEEPSEEK_API_KEY` отвечает детерминированным mock-ответом,
+  с ключом — вызывает OpenAI-совместимый DeepSeek API.
+- **Общий UI**: список и создание заметок, поиск, архивирование и чат с AI
+  в вебе и на Android.
+- **Деплой**: Docker + Caddy, статика раздаётся тем же сервером, автодеплой
+  на VPS по push в `master`.
+
+### API
+
+| Метод | Путь | Назначение |
+|---|---|---|
+| `GET` | `/api/health` | статус сервиса, режим AI, количество заметок |
+| `GET` | `/api/notes?query=&tag=&includeArchived=` | список заметок с поиском и фильтром |
+| `POST` | `/api/notes` | создать заметку (`NoteDraft`) |
+| `GET` | `/api/notes/{id}` | получить заметку |
+| `PUT` | `/api/notes/{id}` | обновить заметку |
+| `POST` | `/api/notes/{id}/archive` | архивировать заметку |
+| `DELETE` | `/api/notes/{id}` | удалить заметку |
+| `GET` | `/api/tags` | все теги активных заметок |
+| `POST` | `/api/ai/ask` | вопрос AI с контекстом заметок |
+
+Ошибки возвращаются в едином формате `ApiError(code, message)`.
 
 ## Требования
 
@@ -40,8 +62,6 @@ Android ──────┘
 ## 1. Запуск бэкенда
 
 ```bash
-cd 31
-
 # Вариант с mock-ответом (без ключа):
 ./gradlew :server:run
 
@@ -55,9 +75,15 @@ export DEEPSEEK_API_KEY=sk-...
 ```bash
 curl http://localhost:8081/api/health
 
-curl -X POST http://localhost:8081/api/ai/hello \
+curl -X POST http://localhost:8081/api/notes \
   -H 'Content-Type: application/json' \
-  -d '{"prompt":"Привет! Проверка связи.","client":"curl"}'
+  -d '{"title":"Идея проекта","body":"Собрать второй мозг","tags":["идеи","kotlin"]}'
+
+curl 'http://localhost:8081/api/notes?query=мозг'
+
+curl -X POST http://localhost:8081/api/ai/ask \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"Что у меня в заметках?","client":"curl"}'
 ```
 
 Переменные окружения сервера:
@@ -68,20 +94,19 @@ curl -X POST http://localhost:8081/api/ai/hello \
 | `DEEPSEEK_API_KEY` | — | ключ модели; пусто = mock-режим |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | OpenAI-совместимый base URL |
 | `DEEPSEEK_MODEL` | `deepseek-flash` | имя модели |
+| `CORS_ALLOWED_HOSTS` | localhost/127.0.0.1/10.0.2.2 | разрешённые хосты CORS через запятую; `*` = все |
 | `WEB_DIR` | — | каталог собранного веба для раздачи статики |
 
 ## 2. Веб
 
 ### Production-предпросмотр локально
 
-Собрать wasm-бандл и раздать его тем же Ktor-сервером:
-
 ```bash
 ./gradlew :composeApp:wasmJsBrowserDistribution
 WEB_DIR="$PWD/composeApp/build/dist/wasmJs/productionExecutable" ./gradlew :server:run
 ```
 
-Открыть <http://localhost:8081>. В строке состояния будет `Клиент: web · API: http://localhost:8081`.
+Открыть <http://localhost:8081>.
 
 ### Dev-режим
 
@@ -103,8 +128,6 @@ export ANDROID_HOME=/path/to/Android/Sdk
 
 APK: `composeApp/build/outputs/apk/debug/composeApp-debug.apk`.
 
-Установка на эмулятор:
-
 ```bash
 adb install -r composeApp/build/outputs/apk/debug/composeApp-debug.apk
 ```
@@ -117,7 +140,7 @@ adb install -r composeApp/build/outputs/apk/debug/composeApp-debug.apk
 ## Тесты
 
 ```bash
-./gradlew :shared:jvmTest
+./gradlew :shared:jvmTest :server:test
 ```
 
 ## 4. Docker / VPS
@@ -158,15 +181,12 @@ Workflow лежит в `.github/workflows/deploy.yml` и рассчитан на
 
 На каждый push в `master` workflow:
 1. запускает тесты и собирает сервер + wasm;
-2. собирает debug APK и прикрепляет его артефактом `day31-android-apk`;
+2. собирает debug APK и прикрепляет его артефактом `second-brain-android-apk`;
 3. собирает и пушит Docker-образ в GHCR;
 4. копирует compose-файлы на VPS и делает `docker compose pull && up -d`.
 
-## Ограничения hello world
+## Ограничения MVP
 
-- Базы данных и заметок пока нет — это следующий шаг к «Второму мозгу».
+- Заметки хранятся в памяти процесса; Postgres, пользователи и RAG — следующий шаг (день 32).
 - Android-артефакт собирается в debug-варианте; release-подпись добавим позже.
-- `CORS` в сервере разрешает любой origin для удобства локальной разработки;
-  перед публичным запуском стоит сузить.
-- Пока нет записи `ai_runs` (токены, стоимость, инструменты) — заложим в
-  следующем шаге под День 33.
+- Нет записи `ai_runs` (токены, стоимость, инструменты) — заложим на дне 33.

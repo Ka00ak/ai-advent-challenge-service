@@ -9,7 +9,7 @@ kotlin {
 }
 
 application {
-    mainClass.set("com.example.day31.server.ApplicationKt")
+    mainClass.set("com.secondbrain.server.ApplicationKt")
 }
 
 dependencies {
@@ -26,4 +26,6 @@ dependencies {
     implementation(libs.ktor.server.cors)
 
     implementation(libs.logback.classic)
+
+    testImplementation(kotlin("test"))
 }

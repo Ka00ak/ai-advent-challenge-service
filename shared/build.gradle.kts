@@ -48,7 +48,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.example.day31.shared"
+    namespace = "com.secondbrain.shared"
     compileSdk = 36
     defaultConfig {
         minSdk = 24

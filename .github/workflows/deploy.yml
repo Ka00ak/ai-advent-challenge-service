@@ -1,4 +1,4 @@
-name: day31-ci-cd
+name: ci-cd
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
   packages: write
 
 env:
-  DAY31_DIR: .
+  APP_DIR: .
 
 jobs:
   test-and-build:
@@ -26,7 +26,7 @@ jobs:
           cache: gradle
 
       - name: Test and build server + web
-        working-directory: ${{ env.DAY31_DIR }}
+        working-directory: ${{ env.APP_DIR }}
         run: |
           chmod +x gradlew
           ./gradlew :shared:jvmTest :server:installDist :composeApp:wasmJsBrowserDistribution --no-daemon
@@ -34,8 +34,8 @@ jobs:
       - name: Upload web distribution
         uses: actions/upload-artifact@v4
         with:
-          name: day31-web-wasm
-          path: ${{ env.DAY31_DIR }}/composeApp/build/dist/wasmJs/productionExecutable
+          name: second-brain-web
+          path: ${{ env.APP_DIR }}/composeApp/build/dist/wasmJs/productionExecutable
 
   android:
     runs-on: ubuntu-latest
@@ -49,7 +49,7 @@ jobs:
           cache: gradle
 
       - name: Build Android APK
-        working-directory: ${{ env.DAY31_DIR }}
+        working-directory: ${{ env.APP_DIR }}
         run: |
           chmod +x gradlew
           ./gradlew :composeApp:assembleDebug --no-daemon
@@ -57,8 +57,8 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: day31-android-apk
-          path: ${{ env.DAY31_DIR }}/composeApp/build/outputs/apk/debug/composeApp-debug.apk
+          name: second-brain-android-apk
+          path: ${{ env.APP_DIR }}/composeApp/build/outputs/apk/debug/composeApp-debug.apk
 
   deploy:
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master'
@@ -69,7 +69,7 @@ jobs:
 
       - name: Set image name
         id: image
-        run: echo "name=ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/day31-hello:latest" >> "$GITHUB_OUTPUT"
+        run: echo "name=ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/second-brain:latest" >> "$GITHUB_OUTPUT"
 
       - name: Login to GHCR
         uses: docker/login-action@v3
@@ -81,8 +81,8 @@ jobs:
       - name: Build and push Docker image
         uses: docker/build-push-action@v6
         with:
-          context: ${{ env.DAY31_DIR }}
-          file: ${{ env.DAY31_DIR }}/deploy/Dockerfile
+          context: ${{ env.APP_DIR }}
+          file: ${{ env.APP_DIR }}/deploy/Dockerfile
           push: true
           tags: ${{ steps.image.outputs.name }}
 

@@ -47,11 +47,11 @@ kotlin {
 }
 
 android {
-    namespace = "com.example.day31"
+    namespace = "com.secondbrain"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.day31"
+        applicationId = "com.secondbrain"
         minSdk = 24
         targetSdk = 36
         versionCode = 1

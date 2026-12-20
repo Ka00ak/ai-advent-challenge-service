@@ -1,6 +1,6 @@
 services:
   app:
-    image: ${IMAGE:-day31-hello:local}
+    image: ${IMAGE:-second-brain:local}
     build:
       context: ..
       dockerfile: deploy/Dockerfile
