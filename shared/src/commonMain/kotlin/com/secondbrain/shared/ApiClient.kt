@@ -24,11 +24,17 @@ class ApiClient(
     suspend fun health(): HealthResponse =
         httpClient.get("$baseUrl${ApiRoutes.HEALTH}").body()
 
-    suspend fun ask(request: AiAskRequest): AiAskResponse =
-        httpClient.post("$baseUrl${ApiRoutes.AI_ASK}") {
+    suspend fun chat(request: AiChatRequest): AiChatResponse =
+        httpClient.post("$baseUrl${ApiRoutes.AI_CHAT}") {
             contentType(ContentType.Application.Json)
             setBody(request)
         }.body()
+
+    suspend fun confirmAction(actionId: String): AiChatResponse =
+        httpClient.post("$baseUrl${ApiRoutes.confirmAction(actionId)}").body()
+
+    suspend fun cancelAction(actionId: String): AiChatResponse =
+        httpClient.post("$baseUrl${ApiRoutes.cancelAction(actionId)}").body()
 
     suspend fun notes(
         query: String? = null,

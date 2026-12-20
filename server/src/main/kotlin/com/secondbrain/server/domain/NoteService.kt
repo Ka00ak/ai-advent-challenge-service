@@ -8,17 +8,26 @@ class NoteService(
     private val clock: Clock = Clock.systemUTC(),
     private val idGenerator: () -> String = { UUID.randomUUID().toString() },
 ) {
-    suspend fun list(filter: NoteFilter = NoteFilter()): List<Note> =
-        repository.findAll(filter.normalized())
+    suspend fun list(
+        filter: NoteFilter = NoteFilter(),
+        userId: String = DEFAULT_USER_ID,
+    ): List<Note> = repository.findAll(filter.normalized(userId))
 
-    suspend fun get(id: String): Note =
-        repository.findById(id) ?: throw NoteNotFoundException(id)
+    suspend fun get(id: String, userId: String = DEFAULT_USER_ID): Note {
+        val note = repository.findById(id)
+        if (note == null || note.userId != userId) throw NoteNotFoundException(id)
+        return note
+    }
 
-    suspend fun create(draft: NoteDraft): Note {
+    suspend fun create(
+        draft: NoteDraft,
+        userId: String = DEFAULT_USER_ID,
+    ): Note {
         val normalized = validate(draft)
         val now = clock.instant()
         val note = Note(
             id = idGenerator(),
+            userId = userId,
             title = normalized.title,
             body = normalized.body,
             tags = normalized.tags,
@@ -29,8 +38,12 @@ class NoteService(
         return repository.save(note)
     }
 
-    suspend fun update(id: String, draft: NoteDraft): Note {
-        val existing = get(id)
+    suspend fun update(
+        id: String,
+        draft: NoteDraft,
+        userId: String = DEFAULT_USER_ID,
+    ): Note {
+        val existing = get(id, userId)
         val normalized = validate(draft)
         val updated = existing.copy(
             title = normalized.title,
@@ -41,8 +54,8 @@ class NoteService(
         return repository.save(updated)
     }
 
-    suspend fun archive(id: String): Note {
-        val existing = get(id)
+    suspend fun archive(id: String, userId: String = DEFAULT_USER_ID): Note {
+        val existing = get(id, userId)
         if (existing.archived) return existing
         val archived = existing.copy(
             archived = true,
@@ -51,19 +64,23 @@ class NoteService(
         return repository.save(archived)
     }
 
-    suspend fun delete(id: String) {
+    suspend fun delete(id: String, userId: String = DEFAULT_USER_ID) {
+        get(id, userId)
         if (!repository.deleteById(id)) {
             throw NoteNotFoundException(id)
         }
     }
 
-    suspend fun tags(): List<String> =
-        repository.findAll(NoteFilter())
+    suspend fun tags(userId: String = DEFAULT_USER_ID): List<String> =
+        repository.findAll(NoteFilter(userId = userId))
             .flatMap { it.tags }
             .distinct()
             .sorted()
 
-    suspend fun countActive(): Int = repository.findAll(NoteFilter()).size
+    suspend fun countActive(userId: String = DEFAULT_USER_ID): Int =
+        repository.findAll(NoteFilter(userId = userId)).size
+
+    fun normalizeDraft(draft: NoteDraft): NoteDraft = validate(draft)
 
     private fun validate(draft: NoteDraft): NoteDraft {
         val title = draft.title.trim()
@@ -95,9 +112,10 @@ class NoteService(
         return NoteDraft(title = title, body = body, tags = tags)
     }
 
-    private fun NoteFilter.normalized(): NoteFilter = copy(
+    private fun NoteFilter.normalized(userId: String): NoteFilter = copy(
         query = query?.trim()?.takeIf { it.isNotEmpty() },
         tag = tag?.trim()?.trimStart('#')?.lowercase()?.takeIf { it.isNotEmpty() },
+        userId = userId,
     )
 
     companion object {

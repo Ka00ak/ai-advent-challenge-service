@@ -27,6 +27,7 @@ class InMemoryNoteRepository : NoteRepository {
 
         notes.values
             .asSequence()
+            .filter { filter.userId == null || it.userId == filter.userId }
             .filter { filter.includeArchived || !it.archived }
             .filter { note ->
                 tag == null || note.tags.any { it.equals(tag, ignoreCase = true) }

@@ -26,6 +26,7 @@ dependencies {
     implementation(libs.ktor.server.cors)
 
     implementation(libs.logback.classic)
+    implementation(libs.sqlite.jdbc)
 
     testImplementation(kotlin("test"))
 }

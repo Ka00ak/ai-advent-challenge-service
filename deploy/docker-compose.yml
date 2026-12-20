@@ -9,6 +9,9 @@ services:
     environment:
       PORT: 8081
       WEB_DIR: /app/web
+      DATABASE_PATH: /data/secondbrain.db
+    volumes:
+      - sqlite_data:/data
     expose:
       - "8081"
     restart: unless-stopped
@@ -36,5 +39,6 @@ services:
     restart: unless-stopped
 
 volumes:
+  sqlite_data:
   caddy_data:
   caddy_config:

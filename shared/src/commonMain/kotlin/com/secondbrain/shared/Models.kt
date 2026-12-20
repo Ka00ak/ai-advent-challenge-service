@@ -5,11 +5,15 @@ import kotlinx.serialization.Serializable
 object ApiRoutes {
     const val HEALTH = "/api/health"
     const val AI_ASK = "/api/ai/ask"
+    const val AI_CHAT = "/api/ai/chat"
     const val NOTES = "/api/notes"
     const val TAGS = "/api/tags"
 
     fun note(id: String): String = "$NOTES/$id"
     fun archiveNote(id: String): String = "$NOTES/$id/archive"
+    fun aiAction(id: String): String = "/api/ai/actions/$id"
+    fun confirmAction(id: String): String = "${aiAction(id)}/confirm"
+    fun cancelAction(id: String): String = "${aiAction(id)}/cancel"
 }
 
 @Serializable
@@ -19,6 +23,8 @@ data class HealthResponse(
     val aiMode: String,
     val time: String,
     val notesCount: Int = 0,
+    val storage: String = "sqlite",
+    val ragMode: String = "lexical",
 )
 
 @Serializable
@@ -65,6 +71,54 @@ data class AiAskResponse(
     val completionTokens: Int,
     val latencyMs: Long,
     val contextNotes: Int = 0,
+)
+
+@Serializable
+data class AiChatRequest(
+    val message: String,
+    val conversationId: String? = null,
+    val client: String = "unknown",
+)
+
+@Serializable
+data class AiChatResponse(
+    val conversationId: String,
+    val answer: String,
+    val model: String,
+    val mode: String,
+    val toolCalls: List<ToolCallInfo> = emptyList(),
+    val pendingAction: PendingAction? = null,
+    val sources: List<SourceRef> = emptyList(),
+    val promptTokens: Int = 0,
+    val completionTokens: Int = 0,
+    val latencyMs: Long = 0,
+    val contextNotes: Int = 0,
+)
+
+@Serializable
+data class ToolCallInfo(
+    val id: String = "",
+    val tool: String,
+    val argumentsSummary: String = "",
+    val status: String,
+    val resultSummary: String? = null,
+    val durationMs: Long = 0,
+)
+
+@Serializable
+data class PendingAction(
+    val id: String,
+    val tool: String,
+    val summary: String,
+    val arguments: String,
+    val expiresAt: String,
+)
+
+@Serializable
+data class SourceRef(
+    val noteId: String,
+    val title: String,
+    val snippet: String,
 )
 
 @Serializable

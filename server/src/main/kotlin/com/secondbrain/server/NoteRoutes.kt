@@ -1,9 +1,11 @@
 package com.secondbrain.server
 
+import com.secondbrain.server.domain.DEFAULT_USER_ID
 import com.secondbrain.server.domain.Note
 import com.secondbrain.server.domain.NoteDraft
 import com.secondbrain.server.domain.NoteFilter
 import com.secondbrain.server.domain.NoteService
+import com.secondbrain.server.rag.RagService
 import com.secondbrain.shared.ApiRoutes
 import com.secondbrain.shared.Note as NoteDto
 import com.secondbrain.shared.NoteDraft as NoteDraftDto
@@ -19,7 +21,11 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 
-fun Route.noteRoutes(notes: NoteService) {
+fun Route.noteRoutes(
+    notes: NoteService,
+    rag: RagService,
+    userId: String = DEFAULT_USER_ID,
+) {
     route(ApiRoutes.NOTES) {
         get {
             val filter = NoteFilter(
@@ -30,7 +36,7 @@ fun Route.noteRoutes(notes: NoteService) {
                     ?.let { it == "true" || it == "1" }
                     ?: false,
             )
-            val result = notes.list(filter)
+            val result = notes.list(filter, userId)
             call.respond(
                 NoteListResponse(
                     notes = result.map { it.toDto() },
@@ -41,35 +47,41 @@ fun Route.noteRoutes(notes: NoteService) {
 
         post {
             val draft = call.receive<NoteDraftDto>()
-            val created = notes.create(draft.toDomain())
+            val created = notes.create(draft.toDomain(), userId)
+            rag.indexNote(created)
             call.respond(HttpStatusCode.Created, created.toDto())
         }
 
         get("/{id}") {
             val id = call.parameters["id"].orEmpty()
-            call.respond(notes.get(id).toDto())
+            call.respond(notes.get(id, userId).toDto())
         }
 
         put("/{id}") {
             val id = call.parameters["id"].orEmpty()
             val draft = call.receive<NoteDraftDto>()
-            call.respond(notes.update(id, draft.toDomain()).toDto())
+            val updated = notes.update(id, draft.toDomain(), userId)
+            rag.indexNote(updated)
+            call.respond(updated.toDto())
         }
 
         post("/{id}/archive") {
             val id = call.parameters["id"].orEmpty()
-            call.respond(notes.archive(id).toDto())
+            val archived = notes.archive(id, userId)
+            rag.indexNote(archived)
+            call.respond(archived.toDto())
         }
 
         delete("/{id}") {
             val id = call.parameters["id"].orEmpty()
-            notes.delete(id)
+            notes.delete(id, userId)
+            rag.deleteNote(id)
             call.respond(HttpStatusCode.NoContent)
         }
     }
 
     get(ApiRoutes.TAGS) {
-        call.respond(TagsResponse(tags = notes.tags()))
+        call.respond(TagsResponse(tags = notes.tags(userId)))
     }
 }
 

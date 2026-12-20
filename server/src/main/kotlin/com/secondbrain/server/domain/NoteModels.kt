@@ -2,8 +2,11 @@ package com.secondbrain.server.domain
 
 import java.time.Instant
 
+const val DEFAULT_USER_ID = "default"
+
 data class Note(
     val id: String,
+    val userId: String = DEFAULT_USER_ID,
     val title: String,
     val body: String,
     val tags: List<String>,
@@ -22,6 +25,7 @@ data class NoteFilter(
     val query: String? = null,
     val tag: String? = null,
     val includeArchived: Boolean = false,
+    val userId: String? = null,
 )
 
 class ValidationException(message: String) : RuntimeException(message)
