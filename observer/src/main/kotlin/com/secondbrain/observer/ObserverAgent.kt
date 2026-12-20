@@ -2,6 +2,7 @@ package com.secondbrain.observer
 
 import com.secondbrain.shared.MonitoringSummary
 import com.secondbrain.shared.ObserverAskResponse
+import kotlinx.serialization.json.JsonObject
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
@@ -68,10 +69,14 @@ class ObserverAgent(
                     period = period,
                 )
             }
+            // Провайдеры могут вернуть 422, если отправить обратно невалидный JSON в аргументах tool call.
+            val sanitizedCalls = response.toolCalls.map { call ->
+                call.copy(arguments = sanitizeToolCallArguments(call.arguments))
+            }
             messages += ObserverLlmMessage(
                 role = "assistant",
                 content = response.content,
-                toolCalls = response.toolCalls,
+                toolCalls = sanitizedCalls,
             )
             for (call in response.toolCalls) {
                 val outcome = tools.execute(call.name, call.arguments)
@@ -236,6 +241,14 @@ class ObserverAgent(
             "${item.source} status=${item.status} error_code=${item.errorCode} × ${item.count}$sample" +
                 (item.sampleMessage?.takeIf { it.isNotBlank() }?.let { " — ${it.take(100)}" } ?: "")
         }
+    }
+
+    private fun sanitizeToolCallArguments(raw: String): String {
+        val trimmed = raw.trim().ifBlank { "{}" }
+        return runCatching {
+            val element = observerJson.parseToJsonElement(trimmed)
+            if (element is JsonObject) trimmed else "{}"
+        }.getOrDefault("{}")
     }
 
     private fun normalizePeriod(raw: String): String =

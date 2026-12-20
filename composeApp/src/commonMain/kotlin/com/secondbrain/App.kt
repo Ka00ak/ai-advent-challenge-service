@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.secondbrain.shared.AiChatRequest
 import com.secondbrain.shared.ApiClient
+import com.secondbrain.shared.ApiException
 import com.secondbrain.shared.HealthResponse
 import com.secondbrain.shared.Note
 import com.secondbrain.shared.NoteDraft
@@ -56,9 +58,19 @@ import com.secondbrain.shared.SourceRef
 import com.secondbrain.shared.ToolCallInfo
 import com.secondbrain.shared.defaultApiBaseUrl
 import com.secondbrain.shared.platformName
+import com.secondbrain.ui.CopyButton
 import com.secondbrain.ui.SbColors
 import com.secondbrain.ui.SecondBrainTheme
 import kotlinx.coroutines.launch
+
+internal fun errorText(e: Exception): String {
+    val base = e.message ?: e.toString()
+    return if (e is ApiException && e.code.isNotBlank() && !base.contains(e.code)) {
+        "[${e.code}] $base"
+    } else {
+        base
+    }
+}
 
 private data class UiChatMessage(
     val id: Int,
@@ -146,7 +158,7 @@ fun App() {
             try {
                 health = api.health()
             } catch (e: Exception) {
-                healthError = e.message ?: e.toString()
+                healthError = errorText(e)
             } finally {
                 healthLoading = false
             }
@@ -160,7 +172,7 @@ fun App() {
             try {
                 notes = api.notes(query = searchQuery).notes
             } catch (e: Exception) {
-                notesError = e.message ?: e.toString()
+                notesError = errorText(e)
             } finally {
                 notesLoading = false
             }
@@ -190,7 +202,7 @@ fun App() {
                 loadNotes()
                 refreshHealth()
             } catch (e: Exception) {
-                notesError = e.message ?: e.toString()
+                notesError = errorText(e)
             } finally {
                 savingNote = false
             }
@@ -207,7 +219,7 @@ fun App() {
                 loadNotes()
                 refreshHealth()
             } catch (e: Exception) {
-                notesError = e.message ?: e.toString()
+                notesError = errorText(e)
             } finally {
                 archivedBusyId = null
             }
@@ -249,7 +261,7 @@ fun App() {
             } catch (e: Exception) {
                 appendMessage(
                     role = "error",
-                    text = "Не удалось получить ответ от сервера: ${e.message ?: e.toString()}",
+                    text = "Не удалось получить ответ от сервера: ${errorText(e)}",
                 )
             } finally {
                 chatLoading = false
@@ -283,7 +295,7 @@ fun App() {
             } catch (e: Exception) {
                 appendMessage(
                     role = "error",
-                    text = "Ошибка подтверждения действия: ${e.message ?: e.toString()}",
+                    text = "Ошибка подтверждения действия: ${errorText(e)}",
                 )
             } finally {
                 actionBusyIds = actionBusyIds - action.id
@@ -308,7 +320,7 @@ fun App() {
             } catch (e: Exception) {
                 appendMessage(
                     role = "error",
-                    text = "Ошибка отмены действия: ${e.message ?: e.toString()}",
+                    text = "Ошибка отмены действия: ${errorText(e)}",
                 )
             } finally {
                 actionBusyIds = actionBusyIds - action.id
@@ -558,6 +570,7 @@ private fun AppHeader(
                         text = "Сервер недоступен: $healthError",
                         color = SbColors.Error,
                         style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
                     )
                     health != null -> {
                         val h = health
@@ -572,7 +585,12 @@ private fun AppHeader(
                         text = "Проверяем соединение с сервером…",
                         color = SbColors.TextSecondary,
                         style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
                     )
+                }
+                if (healthError != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    CopyButton(text = "Сервер недоступен: $healthError", label = "Копировать")
                 }
             }
         }
@@ -716,12 +734,19 @@ private fun NotesPanel(
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(1.dp, SbColors.Error.copy(alpha = 0.5f)),
             ) {
-                Text(
-                    text = "Ошибка: $message",
-                    color = SbColors.Error,
+                Column(
                     modifier = Modifier.padding(12.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = "Ошибка: $message",
+                            color = SbColors.Error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    CopyButton(text = "Ошибка: $message", label = "Копировать ошибку")
+                }
             }
         }
 
@@ -1046,12 +1071,21 @@ private fun MessageCard(
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
+                Spacer(modifier = Modifier.weight(1f))
+                if (message.text.isNotBlank()) {
+                    CopyButton(
+                        text = message.text,
+                        label = if (isError) "Копировать ошибку" else "Копировать",
+                    )
+                }
             }
-            Text(
-                text = message.text,
-                color = if (isError) SbColors.Error else SbColors.TextPrimary,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            SelectionContainer {
+                Text(
+                    text = message.text,
+                    color = if (isError) SbColors.Error else SbColors.TextPrimary,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
 
             message.ragQuery?.let { query ->
                 Box(
