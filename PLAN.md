@@ -22,7 +22,7 @@
 - сервис переименован из `day31-hello` в `second-brain`, пакеты — в `com.secondbrain`, убраны все следы hello world из UI, README, health-check, workflow и образов;
 - сужен CORS: хосты задаются `CORS_ALLOWED_HOSTS` (по умолчанию localhost/127.0.0.1/10.0.2.2, `*` — для отладки);
 - адрес API для Android задаётся только при сборке (`-PsecondBrainApiUrl`, `SECOND_BRAIN_API_URL`, в CI — GitHub Actions variable `SECOND_BRAIN_API_URL`); по умолчанию `http://10.0.2.2:8081` для эмулятора, из UI не меняется. Веб определяет адрес автоматически;
-- подготовлена оптимизация CI: Docker-образ собирается из готовых артефактов server/web через `deploy/Dockerfile.ci` без повторной Gradle-сборки (ветка `ci/prebuilt-docker-image`, пока не влита в `master`);
+- оптимизирована CI-сборка: Docker-образ собирается из готовых артефактов server/web через `deploy/Dockerfile.ci` без повторной Gradle-сборки;
 - реализовано базовое доменное ядро заметок в `server/.../domain`: `Note`, `NoteDraft`, `NoteFilter`, `NoteService` (валидация, нормализация тегов, архивирование, поиск), интерфейс `NoteRepository` и потокобезопасная in-memory реализация;
 - добавлено REST API заметок: `GET/POST /api/notes`, `GET/PUT/DELETE /api/notes/{id}`, `POST /api/notes/{id}/archive`, `GET /api/tags`;
 - AI-фича переименована в `POST /api/ai/ask` и получает контекст заметок (mock-режим сохранён);
@@ -30,7 +30,7 @@
 - добавлены unit-тесты доменного сервиса и контрактов.
 
 Что осталось на следующий шаг:
-- влить ветку `ci/prebuilt-docker-image` и проверить ускорение пайплайна на реальном push в `master`;
+- проверить ускорение пайплайна на реальном push в `master`;
 - проверить деплой с нуля на VPS по README (`bootstrap.sh` + push в `master`) и при желании завести домен/TLS (`DOMAIN=...`);
 - заметки пока хранятся в памяти процесса — персистентность и пользователи переезжают в день 32.
 
