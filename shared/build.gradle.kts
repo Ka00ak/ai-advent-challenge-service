@@ -47,11 +47,26 @@ kotlin {
     }
 }
 
+val androidApiBaseUrl: String = (
+    providers.gradleProperty("secondBrainApiUrl").orNull
+        ?: providers.environmentVariable("SECOND_BRAIN_API_URL").orNull
+    )
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: "http://10.0.2.2:8081"
+
 android {
     namespace = "com.secondbrain.shared"
     compileSdk = 36
+    buildFeatures {
+        buildConfig = true
+    }
     defaultConfig {
         minSdk = 24
+        val escapedApiBaseUrl = androidApiBaseUrl
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "API_BASE_URL", "\"$escapedApiBaseUrl\"")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

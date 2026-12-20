@@ -50,6 +50,8 @@ jobs:
 
       - name: Build Android APK
         working-directory: ${{ env.APP_DIR }}
+        env:
+          SECOND_BRAIN_API_URL: ${{ vars.SECOND_BRAIN_API_URL }}
         run: |
           chmod +x gradlew
           ./gradlew :composeApp:assembleDebug --no-daemon

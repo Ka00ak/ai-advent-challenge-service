@@ -5,8 +5,9 @@ import io.ktor.client.engine.android.Android
 
 actual fun platformName(): String = "android"
 
-// 10.0.2.2 — это localhost хост-машины из Android-эмулятора.
-// Для запуска на физическом устройстве замени на IP компьютера в локальной сети.
-actual fun defaultApiBaseUrl(): String = "http://10.0.2.2:8081"
+// Значение задаётся при сборке через -PsecondBrainApiUrl=... или SECOND_BRAIN_API_URL,
+// а также может быть переопределено в приложении (сохраняется в SharedPreferences).
+// По умолчанию 10.0.2.2 — localhost хост-машины из Android-эмулятора.
+actual fun defaultApiBaseUrl(): String = BuildConfig.API_BASE_URL
 
 actual fun createHttpClient(): HttpClient = configuredHttpClient(Android)
