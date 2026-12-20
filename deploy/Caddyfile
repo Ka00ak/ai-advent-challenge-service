@@ -1,4 +1,13 @@
 {$DOMAIN::80} {
 	encode zstd gzip
-	reverse_proxy app:8081
+
+	handle /metrics {
+		respond "Not found" 404
+	}
+	handle /internal/* {
+		respond "Not found" 404
+	}
+	handle {
+		reverse_proxy app:8081
+	}
 }

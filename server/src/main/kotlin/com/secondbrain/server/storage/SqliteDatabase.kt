@@ -68,6 +68,7 @@ class SqliteDatabase(val path: String) : Closeable {
 
         connection.autoCommit = false
         try {
+            if (version < 1) {
             connection.createStatement().use { st ->
                 st.executeUpdate(
                     """
@@ -173,7 +174,44 @@ class SqliteDatabase(val path: String) : Closeable {
                     )
                     """.trimIndent(),
                 )
-                st.executeUpdate("PRAGMA user_version = $SCHEMA_VERSION")
+                st.executeUpdate("PRAGMA user_version = 1")
+            }
+            }
+            if (version < 2) {
+                connection.createStatement().use { st ->
+                    st.executeUpdate("ALTER TABLE ai_runs ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0")
+                    st.executeUpdate("ALTER TABLE ai_runs ADD COLUMN status TEXT NOT NULL DEFAULT 'ok'")
+                    st.executeUpdate("ALTER TABLE ai_runs ADD COLUMN error_code TEXT")
+                    st.executeUpdate("ALTER TABLE ai_runs ADD COLUMN llm_calls INTEGER NOT NULL DEFAULT 0")
+                    st.executeUpdate("ALTER TABLE ai_runs ADD COLUMN llm_retries INTEGER NOT NULL DEFAULT 0")
+                    st.executeUpdate("ALTER TABLE ai_runs ADD COLUMN repeated INTEGER NOT NULL DEFAULT 0")
+                    st.executeUpdate("ALTER TABLE tool_calls ADD COLUMN error_code TEXT")
+                    st.executeUpdate(
+                        """
+                        CREATE TABLE IF NOT EXISTS llm_calls (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            run_id TEXT NOT NULL,
+                            step INTEGER NOT NULL,
+                            attempt INTEGER NOT NULL DEFAULT 1,
+                            is_retry INTEGER NOT NULL DEFAULT 0,
+                            model TEXT NOT NULL,
+                            mode TEXT NOT NULL,
+                            prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                            completion_tokens INTEGER NOT NULL DEFAULT 0,
+                            cost_usd REAL NOT NULL DEFAULT 0,
+                            latency_ms INTEGER NOT NULL DEFAULT 0,
+                            status TEXT NOT NULL,
+                            error_code TEXT,
+                            created_at TEXT NOT NULL
+                        )
+                        """.trimIndent(),
+                    )
+                    st.executeUpdate("CREATE INDEX IF NOT EXISTS idx_ai_runs_created ON ai_runs(created_at)")
+                    st.executeUpdate("CREATE INDEX IF NOT EXISTS idx_ai_runs_status ON ai_runs(status)")
+                    st.executeUpdate("CREATE INDEX IF NOT EXISTS idx_llm_calls_run ON llm_calls(run_id)")
+                    st.executeUpdate("CREATE INDEX IF NOT EXISTS idx_tool_calls_run ON tool_calls(run_id)")
+                    st.executeUpdate("PRAGMA user_version = 2")
+                }
             }
             connection.commit()
         } catch (e: Throwable) {
@@ -189,6 +227,6 @@ class SqliteDatabase(val path: String) : Closeable {
     }
 
     companion object {
-        private const val SCHEMA_VERSION = 1
+        private const val SCHEMA_VERSION = 2
     }
 }

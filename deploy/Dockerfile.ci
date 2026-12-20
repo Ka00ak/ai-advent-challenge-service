@@ -9,16 +9,17 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --create-home --uid 10001 appuser \
-    && mkdir -p /data \
-    && chown appuser:appuser /data
+    && mkdir -p /data /observer-state \
+    && chown appuser:appuser /data /observer-state
 
 WORKDIR /app
 
 COPY ci-artifacts/server /app/server
+COPY ci-artifacts/observer /app/observer
 COPY ci-artifacts/web /app/web
 
 # Артефакты GitHub Actions не сохраняют executable-бит.
-RUN chmod +x /app/server/bin/server
+RUN chmod +x /app/server/bin/server /app/observer/bin/observer
 
 ENV PORT=8081 \
     WEB_DIR=/app/web

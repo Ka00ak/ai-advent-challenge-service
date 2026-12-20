@@ -15,7 +15,11 @@ import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.UUID
 
-class UpstreamException(message: String) : RuntimeException(message)
+class UpstreamException(
+    message: String,
+    val code: String = "upstream_error",
+    val retryable: Boolean = false,
+) : RuntimeException(message)
 
 data class LlmToolCall(
     val id: String,
@@ -173,21 +177,34 @@ class OpenAiCompatibleLlmClient(private val config: AppConfig) : LlmClient {
 
         val response = try {
             httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString())
+        } catch (e: java.net.http.HttpTimeoutException) {
+            throw UpstreamException("Модель не ответила вовремя: ${e.message}", "upstream_timeout", retryable = true)
+        } catch (e: java.net.ConnectException) {
+            throw UpstreamException("Не удалось подключиться к модели: ${e.message}", "upstream_connect", retryable = true)
         } catch (e: Exception) {
-            throw UpstreamException("Не удалось вызвать модель: ${e.message}")
+            throw UpstreamException("Не удалось вызвать модель: ${e.message}", "upstream_connect", retryable = false)
         }
-        if (response.statusCode() !in 200..299) {
+        val status = response.statusCode()
+        if (status !in 200..299) {
+            val code = when {
+                status == 401 || status == 403 -> "upstream_http_$status"
+                status == 429 -> "upstream_http_429"
+                status in 500..599 -> "upstream_http_5xx"
+                else -> "upstream_http_$status"
+            }
             throw UpstreamException(
-                "Модель вернула HTTP ${response.statusCode()}: ${response.body().take(300)}",
+                "Модель вернула HTTP $status: ${response.body().take(300)}",
+                code = code,
+                retryable = status == 429 || status in 500..599,
             )
         }
         val parsed = try {
             json.decodeFromString(WireResponse.serializer(), response.body())
         } catch (e: Exception) {
-            throw UpstreamException("Некорректный JSON от модели: ${e.message}")
+            throw UpstreamException("Некорректный JSON от модели: ${e.message}", "upstream_bad_response")
         }
         val message = parsed.choices.firstOrNull()?.message
-            ?: throw UpstreamException("Модель вернула пустой ответ")
+            ?: throw UpstreamException("Модель вернула пустой ответ", "upstream_bad_response")
         val toolCalls = message.toolCalls.orEmpty().map { call ->
             LlmToolCall(
                 id = call.id.ifBlank { UUID.randomUUID().toString() },

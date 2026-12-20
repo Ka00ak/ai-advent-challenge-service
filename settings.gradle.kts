@@ -29,4 +29,5 @@ rootProject.name = "second-brain"
 
 include(":shared")
 include(":server")
+include(":observer")
 include(":composeApp")

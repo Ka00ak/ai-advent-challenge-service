@@ -12,6 +12,12 @@ data class AppConfig(
     val toolFailureInjection: Set<String> = emptySet(),
     val pendingTtlMinutes: Long = 10,
     val maxAgentSteps: Int = 6,
+    val inputCostPer1M: Double = 0.27,
+    val outputCostPer1M: Double = 1.10,
+    val maxLlmRetries: Int = 1,
+    val llmRetryDelayMs: Long = 250,
+    val internalApiToken: String = "",
+    val observerUrl: String = "",
 ) {
     val aiMode: String get() = if (deepSeekApiKey.isBlank()) "mock" else "live"
     val ragMode: String get() = if (embeddingApiKey.isBlank()) "lexical" else "embeddings+lexical"
@@ -48,6 +54,12 @@ data class AppConfig(
                 ?: emptySet(),
             pendingTtlMinutes = System.getenv("PENDING_TTL_MINUTES")?.toLongOrNull() ?: 10,
             maxAgentSteps = System.getenv("MAX_AGENT_STEPS")?.toIntOrNull()?.coerceIn(1, 12) ?: 6,
+            inputCostPer1M = System.getenv("MODEL_INPUT_USD_PER_1M")?.toDoubleOrNull() ?: 0.27,
+            outputCostPer1M = System.getenv("MODEL_OUTPUT_USD_PER_1M")?.toDoubleOrNull() ?: 1.10,
+            maxLlmRetries = System.getenv("MAX_LLM_RETRIES")?.toIntOrNull()?.coerceIn(0, 5) ?: 1,
+            llmRetryDelayMs = System.getenv("LLM_RETRY_DELAY_MS")?.toLongOrNull()?.coerceIn(0, 10_000) ?: 250,
+            internalApiToken = System.getenv("INTERNAL_API_TOKEN").orEmpty().trim(),
+            observerUrl = System.getenv("OBSERVER_URL").orEmpty().trim().trimEnd('/'),
         )
 
         private val DEFAULT_CORS_HOSTS = listOf(

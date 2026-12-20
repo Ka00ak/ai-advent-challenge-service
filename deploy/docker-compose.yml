@@ -10,6 +10,7 @@ services:
       PORT: 8081
       WEB_DIR: /app/web
       DATABASE_PATH: /data/secondbrain.db
+      OBSERVER_URL: http://observer:8082
     volumes:
       - sqlite_data:/data
     expose:
@@ -21,6 +22,67 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --web.enable-lifecycle
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    expose:
+      - "9090"
+    depends_on:
+      app:
+        condition: service_started
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change-me}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+  observer:
+    image: ${IMAGE:-second-brain:local}
+    command: ["/app/observer/bin/observer"]
+    env_file:
+      - .env
+    environment:
+      OBSERVER_PORT: 8082
+      PROMETHEUS_URL: http://prometheus:9090
+      ANALYTICS_URL: http://app:8081
+      ALERT_STATE_FILE: /observer-state/alert-state.json
+    volumes:
+      - observer_state:/observer-state
+    expose:
+      - "8082"
+    depends_on:
+      app:
+        condition: service_healthy
+      prometheus:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8082/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   caddy:
     image: caddy:2-alpine
@@ -42,3 +104,6 @@ volumes:
   sqlite_data:
   caddy_data:
   caddy_config:
+  prometheus_data:
+  grafana_data:
+  observer_state:

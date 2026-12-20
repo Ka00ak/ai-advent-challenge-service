@@ -11,9 +11,11 @@ import com.secondbrain.server.llm.LlmClient
 import com.secondbrain.server.llm.MockLlmClient
 import com.secondbrain.server.llm.OpenAiCompatibleLlmClient
 import com.secondbrain.server.llm.UpstreamException
+import com.secondbrain.server.metrics.MetricsRegistry
 import com.secondbrain.server.rag.OpenAiEmbeddingProvider
 import com.secondbrain.server.rag.RagService
 import com.secondbrain.server.storage.AiRunStore
+import com.secondbrain.server.storage.AnalyticsStore
 import com.secondbrain.server.storage.ConversationStore
 import com.secondbrain.server.storage.PendingActionStore
 import com.secondbrain.server.storage.SqliteDatabase
@@ -39,6 +41,7 @@ import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.cors.routing.CORS
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.receive
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
@@ -47,6 +50,7 @@ import io.ktor.server.routing.routing
 import kotlinx.serialization.json.Json
 import org.slf4j.event.Level
 import java.time.Instant
+import java.util.UUID
 
 fun main() {
     val port = System.getenv("PORT")?.toIntOrNull() ?: 8081
@@ -76,6 +80,14 @@ fun Application.module(
     } else {
         OpenAiCompatibleLlmClient(config)
     }
+    val metrics = MetricsRegistry()
+    val analytics = AnalyticsStore(db)
+    metrics.setGauge("secondbrain_db_up", 1.0)
+    metrics.setGauge(
+        "secondbrain_info",
+        1.0,
+        mapOf("mode" to config.aiMode, "rag_mode" to config.ragMode, "service" to "second-brain"),
+    )
     val agent = AgentService(
         config = config,
         llm = llm,
@@ -84,6 +96,7 @@ fun Application.module(
         conversations = ConversationStore(db),
         pendingActions = PendingActionStore(db),
         runs = AiRunStore(db),
+        metrics = metrics,
     )
 
     install(ContentNegotiation) {
@@ -146,6 +159,7 @@ fun Application.module(
                     }
                 }
             }.getOrDefault(false)
+            metrics.setGauge("secondbrain_db_up", if (dbOk) 1.0 else 0.0)
             call.respond(
                 HealthResponse(
                     status = if (dbOk) "ok" else "degraded",
@@ -161,6 +175,10 @@ fun Application.module(
 
         post(ApiRoutes.AI_CHAT) {
             val request = call.receive<AiChatRequest>()
+            val requestId = call.request.headers["X-Request-Id"]
+                ?.takeIf { it.isNotBlank() && it.length <= 128 }
+                ?: UUID.randomUUID().toString()
+            call.response.header("X-Request-Id", requestId)
             if (request.message.isBlank()) {
                 call.respond(
                     HttpStatusCode.BadRequest,
@@ -169,9 +187,26 @@ fun Application.module(
                 return@post
             }
             try {
-                call.respond(agent.chat(DEFAULT_USER_ID, request))
+                val response = agent.chat(DEFAULT_USER_ID, request, requestId)
+                call.application.log.info(
+                    "ai_request request_id={} client={} model={} status=ok tools={} prompt_tokens={} completion_tokens={} latency_ms={}",
+                    requestId,
+                    request.client,
+                    response.model,
+                    response.toolCalls.size,
+                    response.promptTokens,
+                    response.completionTokens,
+                    response.latencyMs,
+                )
+                call.respond(response)
             } catch (e: UpstreamException) {
-                call.application.log.warn("AI upstream error: {}", e.message)
+                call.application.log.warn(
+                    "ai_request request_id={} client={} status=error error_code={} error={}",
+                    requestId,
+                    request.client,
+                    e.code,
+                    e.message,
+                )
                 call.respond(
                     HttpStatusCode.BadGateway,
                     ApiError("ai_upstream_error", e.message ?: "Ошибка обращения к модели"),
@@ -228,6 +263,9 @@ fun Application.module(
         }
 
         noteRoutes(notes, rag)
+        metricsRoutes { metrics.render() }
+        internalAnalyticsRoutes(analytics, config.internalApiToken)
+        monitoringRoutes(analytics, config)
 
         get("/api") {
             call.respondText(

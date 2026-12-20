@@ -72,6 +72,17 @@ class ApiClient(
     suspend fun tags(): TagsResponse =
         httpClient.get("$baseUrl${ApiRoutes.TAGS}").body()
 
+    suspend fun monitoringOverview(period: String = "24h"): MonitoringOverviewResponse =
+        httpClient.get("$baseUrl${ApiRoutes.MONITORING_OVERVIEW}") {
+            parameter("period", period)
+        }.body()
+
+    suspend fun askObserver(request: ObserverAskRequest): ObserverAskResponse =
+        httpClient.post("$baseUrl${ApiRoutes.MONITORING_ASK}") {
+            contentType(ContentType.Application.Json)
+            setBody(request)
+        }.body()
+
     fun close() {
         httpClient.close()
     }

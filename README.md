@@ -2,14 +2,20 @@
 
 Сервис личных заметок с AI-агентом внутри продукта на Kotlin Multiplatform:
 общие контракты и API-клиент, Ktor-бэкенд с инструментами и подтверждением изменений,
-RAG-поиск по заметкам, SQLite-хранилище и общий тёмный Compose UI для веба и Android.
+RAG-поиск по заметкам, SQLite-хранилище, общий тёмный Compose UI для веба и Android,
+а также мониторинг (Prometheus + Grafana) и агент-наблюдатель с отчётами и алертами в Telegram.
 
 ```
 shared/       KMP: DTO, ApiRoutes, ApiClient, платформенные expect/actual
 server/       Ktor JVM: доменное ядро заметок, SQLite, инструменты агента,
-              pending-подтверждения, RAG, вызов DeepSeek или mock-режим
-composeApp/   Compose Multiplatform: общий тёмный UI (оранжевый акцент) для wasm и Android
-deploy/       Dockerfile, docker-compose.yml (SQLite volume), Caddyfile, bootstrap.sh, .env.example
+              pending-подтверждения, RAG, метрики /metrics, внутренняя аналитика,
+              вызов DeepSeek или mock-режим
+observer/     JVM-сервис агента-наблюдателя: Prometheus HTTP API + analytics API,
+              LLM tool-loop / mock-режим, сводки по расписанию, алерты, Telegram-бот
+composeApp/   Compose Multiplatform: общий тёмный UI (оранжевый акцент) для wasm и Android,
+              вкладка «Мониторинг» с живыми метриками и вопросами наблюдателю
+deploy/       Dockerfile, docker-compose.yml (app + observer + Prometheus + Grafana + Caddy),
+              Caddyfile, monitoring/ (provisioned дашборд и datasource), bootstrap.sh, .env.example
 .github/      GitHub Actions: тесты, wasm, APK, сборка образа и деплой на VPS
 ```
 
@@ -50,7 +56,23 @@ Android ──────┘                              │
 - **Наглядный UI**: тёмная тема с оранжевым акцентом, трассировка каждого tool call
   (`args`, статус, `result`, длительность), карточка подтверждения, источники RAG,
   статус сервера (AI, SQLite, RAG, количество заметок). Один и тот же UI в вебе и Android.
-- **Деплой**: Docker + Caddy, SQLite на volume `sqlite_data`, автодеплой на VPS.
+- **Мониторинг (день 33)**:
+  - каждый AI-запрос пишется в `ai_runs` со стоимостью, токенами, латентностью,
+    статусом (`ok` / `degraded` / `error`), `error_code`, числом LLM-вызовов,
+    ретраями и признаком повторного запроса;
+  - каждый вызов модели — в `llm_calls` (включая неудачные попытки и ретраи);
+  - `GET /metrics` в формате Prometheus: запросы/ошибки, токены, стоимость,
+    латентность (гистограмма), tool calls, ошибки инструментов, ретраи, повторы, `up`;
+  - **Prometheus + Grafana** поднимаются тем же `docker compose`, дашборд и datasource
+    provisioning-ом из `deploy/monitoring/` (ручная настройка не нужна);
+  - в веб-UI появилась вкладка **«Мониторинг»**: живые карточки расхода/ошибок/латентности,
+    топ дорогих и медленных запросов, инструменты, ошибки и чат с агентом-наблюдателем;
+  - **агент-наблюдатель** (`observer`) сам ходит в Prometheus HTTP API и внутренний
+    read-only API аналитики, отвечает на вопросы только по метрикам, присылает
+    сводку по расписанию и алерты (всплеск ошибок, дневной бюджет, недоступность app)
+    в Telegram; при отсутствии ключа LLM работает детерминированный mock-режим.
+- **Деплой**: Docker + Caddy, SQLite на volume `sqlite_data`, monitoring-стек и observer
+  в том же compose, автодеплой на VPS.
 
 ### API
 
@@ -67,6 +89,10 @@ Android ──────┘                              │
 | `POST` | `/api/ai/chat` | сообщение агенту: вопрос, вызовы инструментов, `pendingAction`, `sources` |
 | `POST` | `/api/ai/actions/{id}/confirm` | подтвердить изменяющее действие |
 | `POST` | `/api/ai/actions/{id}/cancel` | отменить изменяющее действие |
+| `GET` | `/api/monitoring/overview?period=15m\|1h\|24h\|7d` | сводка/топы/ошибки/инструменты для вкладки «Мониторинг» |
+| `POST` | `/api/monitoring/ask` | прокси к агенту-наблюдателю: вопрос о состоянии сервиса |
+| `GET` | `/metrics` | метрики Prometheus (закрыт снаружи в Caddy, скрапится внутри compose) |
+| `GET` | `/internal/analytics/*` | внутренний read-only API для observer (`X-Internal-Token`): `summary`, `top`, `tools`, `errors`, `runs/{requestId}` |
 
 Ошибки возвращаются в едином формате `ApiError(code, message)`.
 
@@ -173,6 +199,12 @@ TOOL_FAILURE_INJECTION=search_notes ./gradlew :server:run
 | `TOOL_FAILURE_INJECTION` | — | имена инструментов через запятую для имитации отказа (демо/тесты) |
 | `CORS_ALLOWED_HOSTS` | localhost/127.0.0.1/10.0.2.2 | разрешённые хосты CORS через запятую; `*` = все |
 | `WEB_DIR` | — | каталог собранного веба для раздачи статики |
+| `MODEL_INPUT_USD_PER_1M` | `0.27` | цена prompt-токенов модели, USD за 1M |
+| `MODEL_OUTPUT_USD_PER_1M` | `1.10` | цена completion-токенов модели, USD за 1M |
+| `MAX_LLM_RETRIES` | `1` | число повторных попыток вызова LLM (ретраятся 429/5xx/сеть) |
+| `LLM_RETRY_DELAY_MS` | `250` | пауза перед повтором вызова LLM |
+| `INTERNAL_API_TOKEN` | — | токен для `/internal/analytics/*` и запросов app→observer |
+| `OBSERVER_URL` | — | адрес observer для прокси `/api/monitoring/ask` (в compose: `http://observer:8082`) |
 
 ## 2. Веб
 
@@ -211,6 +243,126 @@ Webpack поднимет веб на `http://localhost:8080`; `shared` сам п
 5. **Веб и Android**: один и тот же сценарий на обоих клиентах использует общий `ApiClient`
    и общий Compose UI.
 
+## 2.1. Мониторинг и агент-наблюдатель (день 33)
+
+### Что видно в веб-версии
+
+В шапке веб-клиента есть вкладка **«Мониторинг»** — она не требует Grafana или SSH:
+
+- карточки: запросы, доля ошибок, расход `$`, токены, латентность p50/p95, LLM-вызовы,
+  ретраи, повторные запросы, вызовы инструментов;
+- «Самые дорогие» и «Самые медленные» запросы с `request_id`, моделью, стоимостью,
+  статусом и `error_code`;
+- разбивка ошибок (run и tool) с примерами `request_id`;
+- статистика по инструментам;
+- блок **«Агент-наблюдатель»**: можно нажать «Что происходит?» / «Сводка» / «Дорогие» /
+  «Медленные» или задать свой вопрос. В ответе показываются использованные метрики
+  (Evidence) и `toolsUsed`, так что видно: агент реально сходил в API метрик.
+
+Вкладка обновляется автоматически каждые 5 секунд. Для вопросов наблюдателю нужен
+запущенный `observer` и `OBSERVER_URL` у сервера (в Docker Compose настроено сразу).
+
+### Локальный запуск observer без Docker
+
+```bash
+# терминал 1: сервер (mock-режим, если DEEPSEEK_API_KEY пуст)
+INTERNAL_API_TOKEN=dev-token OBSERVER_URL=http://127.0.0.1:8082 ./gradlew :server:run
+
+# терминал 2: наблюдатель (mock-режим, если ключ пуст; отчёты без Telegram пишутся в лог)
+INTERNAL_API_TOKEN=dev-token \
+ANALYTICS_URL=http://127.0.0.1:8081 \
+PROMETHEUS_URL=http://127.0.0.1:9090 \
+OBSERVER_PORT=8082 \
+./gradlew :observer:run
+```
+
+Проверка API наблюдателя:
+
+```bash
+curl http://localhost:8082/healthz
+curl -X POST http://localhost:8082/ask \
+  -H 'Content-Type: application/json' -H 'X-Internal-Token: dev-token' \
+  -d '{"question":"Что происходит?","period":"1h"}'
+```
+
+### Стек на VPS
+
+`deploy/docker-compose.yml` поднимает:
+
+| Сервис | Назначение | Доступ |
+|---|---|---|
+| `app` | сервис + `/metrics` + `/internal/analytics/*` + прокси вопросов | через Caddy |
+| `prometheus` | скрапит `app:8081/metrics`, хранит 30 дней | только внутренняя сеть |
+| `grafana` | provisioned datasource и дашборд «Второй мозг — мониторинг AI-сервиса» | `127.0.0.1:3000` на VPS |
+| `observer` | агент-наблюдатель, сводка по расписанию, алерты, Telegram-бот | только внутренняя сеть |
+| `caddy` | TLS/HTTP, статика веба, блокирует `/metrics` и `/internal/*` | 80/443 |
+
+Grafana открывается через SSH-туннель:
+
+```bash
+ssh -L 3000:127.0.0.1:3000 user@vps
+# затем http://localhost:3000, логин/пароль из GRAFANA_ADMIN_USER / GRAFANA_ADMIN_PASSWORD
+```
+
+На дашборде: запросы по статусам, доля ошибок, расход по моделям, токены,
+латентность p50/p95, tool calls, ошибки по `error_code`, LLM-вызовы/ретраи/повторы,
+`up{job="app"}` и `secondbrain_db_up`.
+
+### Переменные observer (в `deploy/.env`)
+
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `INTERNAL_API_TOKEN` | — | общий токен app↔observer; задайте в `.env` |
+| `OBSERVER_DEEPSEEK_API_KEY` / `_BASE_URL` / `_MODEL` | fallback на `DEEPSEEK_*` | отдельный LLM для наблюдателя; удобно при демо поломки ключа у `app` |
+| `TELEGRAM_BOT_TOKEN` | — | токен Telegram-бота; пусто = отчёты в лог `observer` |
+| `TELEGRAM_CHAT_ID` | — | чат для сводок и алертов |
+| `TELEGRAM_ALLOWED_CHAT_IDS` | = `TELEGRAM_CHAT_ID` | кому разрешено задавать вопросы боту (через запятую) |
+| `REPORT_AT` | `09:00` | время ежедневной сводки |
+| `REPORT_TZ` | `Europe/Moscow` | часовой пояс расписания |
+| `REPORT_INTERVAL_MINUTES` | `0` | если > 0 — слать сводку с этим интервалом (удобно для демо) |
+| `DAILY_BUDGET_USD` | `1.00` | дневной бюджет для алерта и отчёта |
+| `ALERT_ERROR_RATE_PERCENT` | `10` | порог доли ошибок (`error+degraded`) |
+| `ALERT_WINDOW_MINUTES` | `5` | окно расчёта доли ошибок |
+| `ALERT_MIN_REQUESTS` | `5` | минимум запросов в окне, чтобы не алертить на 1 запрос |
+| `ALERT_COOLDOWN_MINUTES` | `30` | анти-спам по одному алерту |
+| `ALERT_CHECK_INTERVAL_SECONDS` | `30` | частота проверки алертов |
+| `ALERT_STATE_FILE` | `observer-state/alert-state.json` | файл состояния (в compose — volume) |
+
+### Telegram-бот наблюдателя
+
+- `/report` — сводка за 24 часа (расход, токены, ошибки, топ дорогих/медленных, инструменты, бюджет);
+- `/status` — быстрый разбор за последний час;
+- любой текст — вопрос агенту: «что происходит?», «почему выросла стоимость вчера?»,
+  «какие запросы самые медленные за неделю?», «доля ошибок за час».
+- Алерты приходят сразу: всплеск ошибок, превышение дневного бюджета, `up{job="app"} == 0`.
+- При старте observer также поднимает HTTP API `:8082` (`/healthz`, `/ask`, `/report`).
+- Без `DEEPSEEK_API_KEY`/`OBSERVER_DEEPSEEK_API_KEY` наблюдатель отвечает детерминированно
+  по тем же метрикам (mock-режим). Если LLM наблюдателя недоступен — есть fallback
+  на детерминированный отчёт по метрикам.
+
+### Сценарий проверки / записи видео
+
+1. Поднять стек на VPS, открыть веб → вкладка «Мониторинг», отправить несколько запросов
+   в чат AI-помощника, обновить вкладку (или подождать 5 секунд) — видны запросы, расход,
+   латентность, инструменты.
+2. Открыть Grafana через SSH-туннель — те же метрики на дашборде.
+3. В Telegram: `/report` или дождаться расписания; задать вопрос «что происходит?».
+4. **Намеренная поломка №1 (ошибки инструмента):** в `deploy/.env` задать
+   `TOOL_FAILURE_INJECTION=search_notes`, выполнить `docker compose up -d app`, отправить
+   2–3 запроса про заметки. В веб-вкладке «Мониторинг» появится `degraded` и ошибка
+   `tool:search_notes / tool_unavailable`, в Telegram придёт алерт (если сработал порог),
+   а на вопрос наблюдателю он ответит по `errors_breakdown` с числами и кодом ошибки.
+5. **Намеренная поломка №2 (неверный ключ модели):** задать в `.env` неверный
+   `DEEPSEEK_API_KEY` (наблюдателю оставить отдельный валидный `OBSERVER_DEEPSEEK_API_KEY`
+   или mock-режим), `docker compose up -d app`, отправить запросы. В метриках вырастет
+   `status="error"`, `error_code="upstream_http_401"` (или `upstream_connect`), на дашборде
+   и во вкладке «Мониторинг» виден всплеск; наблюдатель ответит с кодом ошибки и числом
+   retry/запросов, не гадая.
+6. **Бюджет:** временно выставить `DAILY_BUDGET_USD` меньше текущего расхода и применить
+   `docker compose up -d observer` — observer пришлёт алерт «превышен дневной бюджет»
+   при следующей проверке (до 30–60 секунд).
+7. Вернуть `.env` в норму, `docker compose up -d`, убедиться в восстановлении.
+
 ## 3. Android
 
 ```bash
@@ -243,36 +395,49 @@ adb install -r composeApp/build/outputs/apk/debug/composeApp-debug.apk
 ## Тесты
 
 ```bash
-./gradlew :shared:jvmTest :server:test
+./gradlew :shared:jvmTest :server:test :observer:test
 ```
 
 Покрыты: доменное ядро, SQLite-персистентность, RAG-поиск/переиндексация,
 tool-loop с двумя инструментами подряд, уточняющий вопрос, подтверждение/отмена
-и повторное подтверждение, отказ инструмента, сообщение об ошибке без выдумывания.
+и повторное подтверждение, отказ инструмента, сообщение об ошибке без выдумывания;
+миграция SQLite v1→v2, стоимость/токены/ретраи/повторные запросы, `degraded` и
+`error_code` инструментов, аналитика `summary/top/tools/errors`, формат Prometheus,
+ответы наблюдателя только по метрикам и «недостаточно данных», алерты/cooldown/recovery,
+сводка по расписанию.
 
 ## 4. Docker / VPS
 
 ```bash
 cd deploy
 cp .env.example .env
-# заполнить DOMAIN, IMAGE, DEEPSEEK_API_KEY (если нужен live-режим)
+# заполнить DOMAIN, IMAGE, DEEPSEEK_API_KEY (если нужен live-режим),
+# INTERNAL_API_TOKEN, GRAFANA_ADMIN_PASSWORD, TELEGRAM_* и при необходимости OBSERVER_DEEPSEEK_API_KEY
 ./bootstrap.sh
 ```
 
 При первом запуске `bootstrap.sh` создаёт `.env` и просит его заполнить; после
-заполнения повторный запуск соберёт образ и поднимет `app` + `caddy`:
+заполнения повторный запуск соберёт образ и поднимет `app`, `observer`, `prometheus`,
+`grafana` и `caddy`:
 
 ```bash
 curl http://localhost/api/health
+docker compose ps
 ```
 
 - Если `DOMAIN` пуст, Caddy слушает `:80`.
 - Если `DOMAIN=example.com` и DNS указывает на VPS, Caddy сам получит TLS.
 - SQLite хранится на Docker volume `sqlite_data` (`/data/secondbrain.db`).
   Бэкап — копирование файла/volume.
+- Prometheus и Grafana хранят данные в volumes `prometheus_data` / `grafana_data`;
+  состояние алертов observer — в `observer_state`.
+- Grafana и Prometheus не открыты наружу: Grafana слушает `127.0.0.1:3000`,
+  Prometheus — только внутри compose-сети.
 - `restart: unless-stopped` + включённый Docker daemon поднимают контейнеры
   после перезагрузки сервера.
 - Секреты лежат только в `deploy/.env` на сервере и в GitHub Secrets.
+- При обновлении существующего `.env` с прошлого дня добавьте новые переменные из
+  `.env.example` (как минимум `INTERNAL_API_TOKEN`, `GRAFANA_ADMIN_PASSWORD`).
 
 ### Автодеплой
 
@@ -289,11 +454,12 @@ Workflow лежит в `.github/workflows/deploy.yml` и рассчитан на
 | `VPS_APP_DIR` | каталог с `docker-compose.yml` и `.env` на VPS |
 
 На каждый push в `master` workflow:
-1. запускает тесты и собирает сервер + wasm, передавая готовые дистрибутивы артефактами;
+1. запускает тесты и собирает сервер, observer + wasm, передавая готовые дистрибутивы артефактами;
 2. собирает debug APK и прикрепляет его артефактом `second-brain-android-apk`;
 3. собирает и пушит Docker-образ в GHCR из уже готовых артефактов через `deploy/Dockerfile.ci`
    (без повторной Gradle-сборки внутри Docker);
-4. копирует compose-файлы на VPS и делает `docker compose pull && up -d`.
+4. копирует compose-файлы, `Caddyfile` и `deploy/monitoring/**` на VPS и делает
+   `docker compose pull && up -d --remove-orphans`.
 
 Локальная сборка образа с нуля по-прежнему работает через `deploy/Dockerfile`.
 
@@ -304,7 +470,11 @@ Workflow лежит в `.github/workflows/deploy.yml` и рассчитан на
 - Эмбеддинги опциональны: без `EMBEDDING_API_KEY` RAG лексический (по словам/подстрокам),
   а не семантический.
 - Android-артефакт собирается в debug-варианте; release-подпись добавим позже.
-- `ai_runs` и `tool_calls` уже пишутся в SQLite, но дашборды/метрики — следующий шаг (день 33).
+- Grafana доступна только через SSH-туннель (или добавьте отдельный домен/basic-auth в Caddy при необходимости).
+- Сводка и алерты observer в Telegram требуют `TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHAT_ID`;
+  без них отчёты пишутся в лог контейнера `observer`, а веб-вкладка «Мониторинг» продолжает работать.
+- Стоимость в mock-режиме равна 0 (модель не вызывается); для демонстрации расходов
+  нужен live-режим или настроенные цены `MODEL_*_USD_PER_1M`.
 
 ## Result
 
@@ -317,3 +487,10 @@ https://github.com/user-attachments/assets/5470ab8c-ff2f-4afa-ac88-4ced20866a75
 ### 🔥 День 32. Агент внутри продукта
 
 Видео-демонстрация: добавить ссылку после записи (сценарии описаны выше).
+
+### 🔥 День 33. Мониторинг и агент-наблюдатель
+
+Код: `server/.../metrics`, `server/.../AnalyticsRoutes.kt`, `observer/`, `deploy/monitoring/`,
+вкладка «Мониторинг» в `composeApp/.../MonitoringPanel.kt`.
+
+Видео-демонстрация: добавить ссылку после записи (сценарий описан в разделе 2.1).

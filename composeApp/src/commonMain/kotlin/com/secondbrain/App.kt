@@ -90,6 +90,7 @@ fun App() {
     val platform = remember { platformName() }
     val baseUrl = remember { defaultApiBaseUrl() }
 
+    var section by remember { mutableStateOf("workspace") }
     var health by remember { mutableStateOf<HealthResponse?>(null) }
     var healthError by remember { mutableStateOf<String?>(null) }
     var healthLoading by remember { mutableStateOf(false) }
@@ -332,7 +333,26 @@ fun App() {
                         .height(1.dp)
                         .background(SbColors.Border),
                 )
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(SbColors.Surface)
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SectionTab("Заметки и AI", selected = section == "workspace") { section = "workspace" }
+                    SectionTab("Мониторинг", selected = section == "monitoring") { section = "monitoring" }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(SbColors.Border),
+                )
+                if (section == "monitoring") {
+                    MonitoringPanel(api)
+                } else BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val wide = maxWidth >= 940.dp
                     if (wide) {
                         Row(modifier = Modifier.fillMaxSize()) {
@@ -428,6 +448,24 @@ fun App() {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SectionTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    if (selected) {
+        Button(
+            onClick = onClick,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = SbColors.Accent,
+                contentColor = Color(0xFF1B1000),
+            ),
+        ) { Text(label) }
+    } else {
+        OutlinedButton(
+            onClick = onClick,
+            border = BorderStroke(1.dp, SbColors.Border),
+        ) { Text(label) }
     }
 }
 
