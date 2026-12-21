@@ -11,6 +11,7 @@ services:
       WEB_DIR: /app/web
       DATABASE_PATH: /data/secondbrain.db
       OBSERVER_URL: http://observer:8082
+      SEED_DEMO_NOTES: ${SEED_DEMO_NOTES:-true}
     volumes:
       - sqlite_data:/data
     expose:

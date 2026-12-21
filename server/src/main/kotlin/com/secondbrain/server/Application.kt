@@ -4,7 +4,9 @@ import com.secondbrain.server.agent.AgentService
 import com.secondbrain.server.agent.ServiceLimitException
 import com.secondbrain.server.agent.ToolRegistry
 import com.secondbrain.server.config.AppConfig
+import com.secondbrain.server.demo.DemoSeeder
 import com.secondbrain.server.domain.DEFAULT_USER_ID
+import com.secondbrain.server.graph.GraphService
 import com.secondbrain.server.domain.NoteNotFoundException
 import com.secondbrain.server.domain.NoteService
 import com.secondbrain.server.domain.ValidationException
@@ -49,6 +51,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.slf4j.event.Level
 import java.time.Instant
@@ -76,7 +79,15 @@ fun Application.module(
         )
     }
     val rag = RagService(db, embeddingProvider)
-    val tools = ToolRegistry(notes, rag, config.toolFailureInjection)
+    val graph = GraphService(notes, db, rag.mode)
+    val demoSeeder = DemoSeeder(notes, rag)
+    if (config.seedDemoNotes) {
+        val seeded = runCatching { runBlocking { demoSeeder.seedIfMissing(DEFAULT_USER_ID) } }
+            .onFailure { log.warn("Не удалось добавить демо-заметки: {}", it.message) }
+            .getOrDefault(0)
+        if (seeded > 0) log.info("Добавлено демо-заметок при старте: {}", seeded)
+    }
+    val tools = ToolRegistry(notes, rag, config.toolFailureInjection, graph)
     val llm = llmOverride ?: if (config.deepSeekApiKey.isBlank()) {
         MockLlmClient()
     } else {
@@ -321,6 +332,7 @@ fun Application.module(
         }
 
         noteRoutes(notes, rag)
+        graphRoutes(graph, demoSeeder)
         metricsRoutes { metrics.render() }
         internalAnalyticsRoutes(analytics, config.internalApiToken)
         monitoringRoutes(analytics, config)

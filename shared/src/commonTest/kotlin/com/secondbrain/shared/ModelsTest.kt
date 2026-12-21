@@ -85,5 +85,40 @@ class ModelsTest {
         assertEquals(original, decoded)
         assertEquals("/api/ai/actions/act-1/confirm", ApiRoutes.confirmAction("act-1"))
         assertEquals("/api/ai/actions/act-1/cancel", ApiRoutes.cancelAction("act-1"))
+        assertEquals("/api/notes/n-1/links", ApiRoutes.noteLinks("n-1"))
+        assertEquals("/api/graph", ApiRoutes.GRAPH)
+    }
+
+    @Test
+    fun graphRoundTrip() {
+        val original = GraphResponse(
+            nodes = listOf(
+                GraphNode(
+                    id = "n-1",
+                    title = "Идея",
+                    tags = listOf("идеи", "работа"),
+                    degree = 1,
+                    clusterTag = "идеи",
+                ),
+            ),
+            edges = listOf(
+                GraphEdge(
+                    sourceId = "n-1",
+                    targetId = "n-2",
+                    weight = 0.5,
+                    reason = "Общие теги: #работа",
+                    sharedTags = listOf("работа"),
+                    sharedKeywords = listOf("проект"),
+                    similarity = 0.3,
+                ),
+            ),
+            orphanIds = emptyList(),
+            tags = listOf("идеи", "работа"),
+            ragMode = "lexical",
+            generatedAt = "2026-01-01T10:00:00Z",
+        )
+        val encoded = json.encodeToString(GraphResponse.serializer(), original)
+        val decoded = json.decodeFromString(GraphResponse.serializer(), encoded)
+        assertEquals(original, decoded)
     }
 }

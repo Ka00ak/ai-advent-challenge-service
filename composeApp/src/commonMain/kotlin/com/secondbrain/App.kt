@@ -93,7 +93,8 @@ private val welcomeMessage = UiChatMessage(
         "• «Что у меня в заметках про отпуск?» — ответ с RAG-контекстом и источниками\n" +
         "• «Найди заметки про проект и создай заметку с итогом»\n" +
         "• «Создай 10 заметок на тему планирования отпуска» — 10 карточек, каждую можно подтвердить или отменить отдельно\n" +
-        "• «Создай заметку» — агент уточнит недостающие данные",
+        "• «Создай заметку» — агент уточнит недостающие данные\n" +
+        "• Вкладка «Карта связей» — граф заметок по тегам и смыслу, сироты и объяснение связей",
     meta = "Готов к работе · RAG + инструменты",
 )
 
@@ -367,7 +368,12 @@ fun App() {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    SectionTab("Заметки и AI", selected = section == "workspace") { section = "workspace" }
+                    SectionTab("Заметки и AI", selected = section == "workspace") {
+                        section = "workspace"
+                        loadNotes()
+                        refreshHealth()
+                    }
+                    SectionTab("Карта связей", selected = section == "graph") { section = "graph" }
                     SectionTab("Мониторинг", selected = section == "monitoring") { section = "monitoring" }
                 }
                 Box(
@@ -378,6 +384,8 @@ fun App() {
                 )
                 if (section == "monitoring") {
                     MonitoringPanel(api)
+                } else if (section == "graph") {
+                    GraphPanel(api)
                 } else BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val wide = maxWidth >= 940.dp
                     if (wide) {

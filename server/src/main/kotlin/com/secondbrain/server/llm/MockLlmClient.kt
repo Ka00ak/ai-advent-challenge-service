@@ -86,6 +86,17 @@ class MockLlmClient : LlmClient {
             return toolCall("list_tags", JsonObject(emptyMap()), promptEstimate)
         }
 
+        if (containsAny(lower, "связанн", "связи между", "карт")) {
+            val id = extractNoteId(userText)
+            if (id != null) {
+                return toolCall(
+                    "related_notes",
+                    JsonObject(mapOf("id" to JsonPrimitive(id), "limit" to JsonPrimitive(5))),
+                    promptEstimate,
+                )
+            }
+        }
+
         if (isFindIntent(lower)) {
             return searchCall(extractQuery(userText), promptEstimate)
         }
@@ -200,6 +211,20 @@ class MockLlmClient : LlmClient {
                 val title = note?.get("title")?.jsonPrimitive?.contentOrNull.orEmpty()
                 val body = note?.get("body")?.jsonPrimitive?.contentOrNull.orEmpty()
                 finalResponse("Заметка «$title»:\n$body", promptEstimate)
+            }
+            "related_notes" -> {
+                val links = (data?.jsonObject?.get("links") as? JsonArray).orEmpty()
+                if (links.isEmpty()) {
+                    finalResponse("У этой заметки пока нет связей на карте мозга.", promptEstimate)
+                } else {
+                    val lines = links.map { item ->
+                        val obj = item.jsonObject
+                        val title = obj["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val reason = obj["reason"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        "- «$title»: $reason"
+                    }
+                    finalResponse("Связанные заметки:\n${lines.joinToString("\n")}", promptEstimate)
+                }
             }
             else -> finalResponse("Готово: результат инструмента $toolName получен.", promptEstimate)
         }

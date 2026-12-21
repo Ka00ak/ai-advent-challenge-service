@@ -34,6 +34,8 @@ data class AppConfig(
     val userRateLimitPerMinute: Int = 20,
     val userDailyLimitUsd: Double = 0.50,
     val dailyBudgetUsd: Double = 1.00,
+    // День 35: демо-заметки для «Карты мозга» при старте (идемпотентно по заголовкам).
+    val seedDemoNotes: Boolean = false,
 ) {
     val aiMode: String get() = if (deepSeekApiKey.isBlank()) "mock" else "live"
     val ragMode: String get() = if (embeddingApiKey.isBlank()) "lexical" else "embeddings+lexical"
@@ -94,6 +96,9 @@ data class AppConfig(
             userRateLimitPerMinute = System.getenv("USER_RATE_LIMIT_PER_MINUTE")?.toIntOrNull()?.coerceIn(0, 10_000) ?: 20,
             userDailyLimitUsd = System.getenv("USER_DAILY_LIMIT_USD")?.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.50,
             dailyBudgetUsd = System.getenv("DAILY_BUDGET_USD")?.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 1.00,
+            seedDemoNotes = System.getenv("SEED_DEMO_NOTES")?.lowercase()?.let {
+                it == "true" || it == "1" || it == "yes"
+            } ?: false,
         )
 
         private val DEFAULT_CORS_HOSTS = listOf(

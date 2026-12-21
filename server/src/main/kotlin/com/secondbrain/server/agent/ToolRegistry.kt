@@ -7,6 +7,7 @@ import com.secondbrain.server.domain.NoteFilter
 import com.secondbrain.server.domain.NoteNotFoundException
 import com.secondbrain.server.domain.NoteService
 import com.secondbrain.server.domain.ValidationException
+import com.secondbrain.server.graph.GraphService
 import com.secondbrain.server.llm.LlmToolSpec
 import com.secondbrain.server.rag.RagService
 import kotlinx.serialization.json.Json
@@ -81,6 +82,7 @@ class ToolRegistry(
     private val notes: NoteService,
     private val rag: RagService,
     private val failureInjection: Set<String> = emptySet(),
+    private val graph: GraphService? = null,
 ) {
     private val json = Json { encodeDefaults = false; explicitNulls = false }
 
@@ -123,6 +125,16 @@ class ToolRegistry(
             name = "list_tags",
             description = "Список тегов активных заметок.",
             parameters = schema(),
+            mutating = false,
+        ),
+        ToolDefinition(
+            name = "related_notes",
+            description = "Найти связанные заметки по тегам и тексту (из карты связей).",
+            parameters = schema(
+                "id" to stringProp("id заметки"),
+                "limit" to intProp("Лимит 1..10, по умолчанию 5"),
+                required = listOf("id"),
+            ),
             mutating = false,
         ),
         ToolDefinition(
@@ -260,6 +272,7 @@ class ToolRegistry(
                 "get_note" -> getNote(userId, args)
                 "count_notes" -> countNotes(userId, args)
                 "list_tags" -> listTags(userId)
+                "related_notes" -> relatedNotes(userId, args)
                 "create_note" -> createNote(userId, args)
                 "update_note" -> updateNote(userId, args)
                 "archive_note" -> archiveNote(userId, args)
@@ -335,6 +348,39 @@ class ToolRegistry(
             ok = true,
             data = data,
             summary = if (tags.isEmpty()) "Тегов нет" else "Тегов: ${tags.size}",
+        )
+    }
+
+    private suspend fun relatedNotes(userId: String, args: JsonObject): ToolResult {
+        val id = requiredString(args, "id")
+        val service = graph ?: return ToolResult.failure("tool_unavailable", "Карта связей недоступна")
+        val limit = optionalInt(args, "limit", default = 5).coerceIn(1, 10)
+        val response = service.links(id, userId, limit)
+        val data = buildJsonObject {
+            put("noteId", response.noteId)
+            put(
+                "links",
+                JsonArray(
+                    response.links.map { link ->
+                        buildJsonObject {
+                            put("id", link.noteId)
+                            put("title", link.title)
+                            put("reason", link.reason)
+                            put("weight", link.weight)
+                            put("snippet", link.snippet)
+                        }
+                    },
+                ),
+            )
+        }
+        return ToolResult(
+            ok = true,
+            data = data,
+            summary = if (response.links.isEmpty()) {
+                "Связанных заметок нет"
+            } else {
+                "Связанных заметок: ${response.links.size}"
+            },
         )
     }
 

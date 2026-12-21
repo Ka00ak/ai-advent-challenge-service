@@ -85,6 +85,18 @@ class ApiClient(
             setBody(request)
         }.decode()
 
+    suspend fun graph(tag: String? = null, includeArchived: Boolean = false): GraphResponse =
+        httpClient.get("$baseUrl${ApiRoutes.GRAPH}") {
+            tag?.takeIf { it.isNotBlank() }?.let { parameter("tag", it) }
+            if (includeArchived) parameter("includeArchived", true)
+        }.decode()
+
+    suspend fun noteLinks(id: String): NoteLinksResponse =
+        httpClient.get("$baseUrl${ApiRoutes.noteLinks(id)}").decode()
+
+    suspend fun seedDemo(): DemoSeedResponse =
+        httpClient.post("$baseUrl${ApiRoutes.DEMO_SEED}").decode()
+
     fun close() {
         httpClient.close()
     }

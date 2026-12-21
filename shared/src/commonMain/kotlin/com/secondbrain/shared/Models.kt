@@ -10,8 +10,11 @@ object ApiRoutes {
     const val TAGS = "/api/tags"
     const val MONITORING_OVERVIEW = "/api/monitoring/overview"
     const val MONITORING_ASK = "/api/monitoring/ask"
+    const val GRAPH = "/api/graph"
+    const val DEMO_SEED = "/api/demo/seed"
 
     fun note(id: String): String = "$NOTES/$id"
+    fun noteLinks(id: String): String = "$NOTES/$id/links"
     fun archiveNote(id: String): String = "$NOTES/$id/archive"
     fun aiAction(id: String): String = "/api/ai/actions/$id"
     fun confirmAction(id: String): String = "${aiAction(id)}/confirm"
@@ -251,4 +254,62 @@ data class ObserverAskResponse(
     val model: String = "mock",
     val mode: String = "mock",
     val period: String = "24h",
+)
+
+
+@Serializable
+data class GraphNode(
+    val id: String,
+    val title: String,
+    val tags: List<String> = emptyList(),
+    val degree: Int = 0,
+    val clusterTag: String? = null,
+    val orphan: Boolean = false,
+    val updatedAt: String = "",
+)
+
+@Serializable
+data class GraphEdge(
+    val sourceId: String,
+    val targetId: String,
+    val weight: Double,
+    val reason: String = "",
+    val sharedTags: List<String> = emptyList(),
+    val sharedKeywords: List<String> = emptyList(),
+    val similarity: Double = 0.0,
+)
+
+@Serializable
+data class GraphResponse(
+    val nodes: List<GraphNode> = emptyList(),
+    val edges: List<GraphEdge> = emptyList(),
+    val orphanIds: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val tag: String? = null,
+    val ragMode: String = "lexical",
+    val generatedAt: String = "",
+)
+
+@Serializable
+data class NoteLink(
+    val noteId: String,
+    val title: String,
+    val weight: Double,
+    val reason: String = "",
+    val sharedTags: List<String> = emptyList(),
+    val sharedKeywords: List<String> = emptyList(),
+    val similarity: Double = 0.0,
+    val snippet: String = "",
+)
+
+@Serializable
+data class NoteLinksResponse(
+    val noteId: String,
+    val links: List<NoteLink> = emptyList(),
+)
+
+@Serializable
+data class DemoSeedResponse(
+    val added: Int,
+    val total: Int,
 )
