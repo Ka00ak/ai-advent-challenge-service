@@ -501,7 +501,7 @@ https://github.com/user-attachments/assets/5470ab8c-ff2f-4afa-ac88-4ced20866a75
 
 ### 🔥 День 32. Агент внутри продукта
 
-Видео-демонстрация: добавить ссылку после записи (сценарии описаны выше).
+https://github.com/user-attachments/assets/ec326669-0a30-4087-88ba-22f36c3f26f1
 
 ### 🔥 День 33. Мониторинг и агент-наблюдатель
 
