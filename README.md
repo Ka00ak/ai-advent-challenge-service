@@ -308,16 +308,21 @@ curl -X POST http://localhost:8082/ask \
 |---|---|---|
 | `app` | сервис + `/metrics` + `/internal/analytics/*` + прокси вопросов | через Caddy |
 | `prometheus` | скрапит `app:8081/metrics`, хранит 30 дней | только внутренняя сеть |
-| `grafana` | provisioned datasource и дашборд «Второй мозг — мониторинг AI-сервиса» | `127.0.0.1:3000` на VPS |
+| `grafana` | provisioned datasource и дашборд «Второй мозг — мониторинг AI-сервиса» | порт `GRAFANA_PORT` (по умолчанию `3001`) на VPS |
 | `observer` | агент-наблюдатель, сводка по расписанию, алерты, Telegram-бот | только внутренняя сеть |
 | `caddy` | TLS/HTTP, статика веба, блокирует `/metrics` и `/internal/*` | 80/443 |
 
-Grafana открывается через SSH-туннель:
+Grafana опубликована наружу на порту `GRAFANA_PORT` (по умолчанию `3001`):
 
-```bash
-ssh -L 3000:127.0.0.1:3000 user@vps
-# затем http://localhost:3000, логин/пароль из GRAFANA_ADMIN_USER / GRAFANA_ADMIN_PASSWORD
+```text
+http://<IP_VPS>:3001
 ```
+
+Логин/пароль — `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` из `deploy/.env`
+(обязательно смените пароль по умолчанию и при необходимости ограничьте порт firewall/security group).
+Порт можно изменить переменной `GRAFANA_PORT` в `.env` и перезапуском `docker compose up -d grafana`.
+При желании можно по-прежнему ходить через SSH-туннель:
+`ssh -L 3001:127.0.0.1:3001 user@vps`, затем открыть `http://localhost:3001`.
 
 На дашборде: запросы по статусам, доля ошибок, расход по моделям, токены,
 латентность p50/p95, tool calls, ошибки по `error_code`, LLM-вызовы/ретраи/повторы,
@@ -360,7 +365,7 @@ ssh -L 3000:127.0.0.1:3000 user@vps
 1. Поднять стек на VPS, открыть веб → вкладка «Мониторинг», отправить несколько запросов
    в чат AI-помощника, обновить вкладку (или подождать 5 секунд) — видны запросы, расход,
    латентность, инструменты.
-2. Открыть Grafana через SSH-туннель — те же метрики на дашборде.
+2. Открыть Grafana `http://<IP_VPS>:3001` (порт `GRAFANA_PORT`) — те же метрики на дашборде.
 3. В Telegram: `/report` или дождаться расписания; задать вопрос «что происходит?».
 4. **Намеренная поломка №1 (ошибки инструмента):** в `deploy/.env` задать
    `TOOL_FAILURE_INJECTION=search_notes`, выполнить `docker compose up -d app`, отправить
@@ -446,8 +451,8 @@ docker compose ps
   Бэкап — копирование файла/volume.
 - Prometheus и Grafana хранят данные в volumes `prometheus_data` / `grafana_data`;
   состояние алертов observer — в `observer_state`.
-- Grafana и Prometheus не открыты наружу: Grafana слушает `127.0.0.1:3000`,
-  Prometheus — только внутри compose-сети.
+- Prometheus не открыт наружу — только внутри compose-сети. Grafana опубликована
+  на `GRAFANA_PORT` (по умолчанию `3001`), логин/пароль — из `.env`.
 - `restart: unless-stopped` + включённый Docker daemon поднимают контейнеры
   после перезагрузки сервера.
 - Секреты лежат только в `deploy/.env` на сервере и в GitHub Secrets.
@@ -485,7 +490,8 @@ Workflow лежит в `.github/workflows/deploy.yml` и рассчитан на
 - Эмбеддинги опциональны: без `EMBEDDING_API_KEY` RAG лексический (по словам/подстрокам),
   а не семантический.
 - Android-артефакт собирается в debug-варианте; release-подпись добавим позже.
-- Grafana доступна только через SSH-туннель (или добавьте отдельный домен/basic-auth в Caddy при необходимости).
+- Grafana доступна наружу на порту `GRAFANA_PORT` (по умолчанию `3001`) с логином по паролю из `.env`;
+  для ограничения доступа настройте firewall/security group VPS (откройте порт только для своих IP).
 - Сводка и алерты observer в Telegram требуют `TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHAT_ID`;
   без них отчёты пишутся в лог контейнера `observer`, а веб-вкладка «Мониторинг» продолжает работать.
 - Стоимость в mock-режиме равна 0 (модель не вызывается); для демонстрации расходов
