@@ -1,6 +1,7 @@
 package com.secondbrain.server
 
 import com.secondbrain.server.agent.AgentService
+import com.secondbrain.server.agent.ServiceLimitException
 import com.secondbrain.server.agent.ToolRegistry
 import com.secondbrain.server.config.AppConfig
 import com.secondbrain.server.domain.DEFAULT_USER_ID
@@ -18,6 +19,7 @@ import com.secondbrain.server.storage.AiRunStore
 import com.secondbrain.server.storage.AnalyticsStore
 import com.secondbrain.server.storage.ConversationStore
 import com.secondbrain.server.storage.PendingActionStore
+import com.secondbrain.server.storage.ResponseCache
 import com.secondbrain.server.storage.SqliteDatabase
 import com.secondbrain.server.storage.SqliteNoteRepository
 import com.secondbrain.shared.AiAskRequest
@@ -82,21 +84,36 @@ fun Application.module(
     }
     val metrics = MetricsRegistry()
     val analytics = AnalyticsStore(db)
+    val conversations = ConversationStore(db)
+    val responseCache = if (config.cacheEnabled) {
+        ResponseCache(db, ttlMinutes = config.cacheTtlMinutes)
+    } else {
+        null
+    }
     metrics.setGauge("secondbrain_db_up", 1.0)
+    metrics.setGauge("secondbrain_daily_budget_usd", config.dailyBudgetUsd)
     metrics.setGauge(
         "secondbrain_info",
         1.0,
-        mapOf("mode" to config.aiMode, "rag_mode" to config.ragMode, "service" to "second-brain"),
+        mapOf(
+            "mode" to config.aiMode,
+            "rag_mode" to config.ragMode,
+            "service" to "second-brain",
+            "cache_enabled" to config.cacheEnabled.toString(),
+            "cheap_model" to config.cheapModel,
+        ),
     )
     val agent = AgentService(
         config = config,
         llm = llm,
         tools = tools,
         rag = rag,
-        conversations = ConversationStore(db),
+        conversations = conversations,
         pendingActions = PendingActionStore(db),
         runs = AiRunStore(db),
         metrics = metrics,
+        cache = responseCache,
+        degradeOnUpstreamError = true,
     )
 
     install(ContentNegotiation) {
@@ -139,6 +156,18 @@ fun Application.module(
             call.respond(
                 HttpStatusCode.NotFound,
                 ApiError("note_not_found", cause.message ?: "Заметка не найдена"),
+            )
+        }
+        exception<ServiceLimitException> { call, cause ->
+            call.response.header(HttpHeaders.RetryAfter, cause.retryAfterSeconds.toString())
+            call.application.log.info(
+                "ai_request rejected by limit code={} retry_after={}",
+                cause.code,
+                cause.retryAfterSeconds,
+            )
+            call.respond(
+                HttpStatusCode.TooManyRequests,
+                ApiError(cause.code, cause.message),
             )
         }
         exception<Throwable> { call, cause ->
@@ -186,6 +215,24 @@ fun Application.module(
                 )
                 return@post
             }
+            if (request.message.length > config.maxMessageChars) {
+                call.respond(
+                    HttpStatusCode.PayloadTooLarge,
+                    ApiError(
+                        "message_too_long",
+                        "Сообщение слишком длинное: ${request.message.length} символов " +
+                            "при лимите ${config.maxMessageChars}",
+                    ),
+                )
+                return@post
+            }
+            if ((request.conversationId?.length ?: 0) > 128) {
+                call.respond(
+                    HttpStatusCode.BadRequest,
+                    ApiError("validation_error", "conversationId слишком длинный"),
+                )
+                return@post
+            }
             try {
                 val response = agent.chat(DEFAULT_USER_ID, request, requestId)
                 call.application.log.info(
@@ -221,6 +268,17 @@ fun Application.module(
                 call.respond(
                     HttpStatusCode.BadRequest,
                     ApiError("empty_question", "Поле question не должно быть пустым"),
+                )
+                return@post
+            }
+            if (request.question.length > config.maxMessageChars) {
+                call.respond(
+                    HttpStatusCode.PayloadTooLarge,
+                    ApiError(
+                        "message_too_long",
+                        "Вопрос слишком длинный: ${request.question.length} символов " +
+                            "при лимите ${config.maxMessageChars}",
+                    ),
                 )
                 return@post
             }

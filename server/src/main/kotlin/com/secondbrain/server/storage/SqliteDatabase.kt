@@ -213,6 +213,69 @@ class SqliteDatabase(val path: String) : Closeable {
                     st.executeUpdate("PRAGMA user_version = 2")
                 }
             }
+            if (version < 3) {
+                connection.createStatement().use { st ->
+                    st.executeUpdate("ALTER TABLE ai_runs ADD COLUMN cache_hit INTEGER NOT NULL DEFAULT 0")
+                    st.executeUpdate("ALTER TABLE ai_runs ADD COLUMN saved_cost_usd REAL NOT NULL DEFAULT 0")
+                    st.executeUpdate(
+                        """
+                        CREATE TABLE IF NOT EXISTS response_cache (
+                            cache_key TEXT PRIMARY KEY,
+                            user_id TEXT NOT NULL,
+                            response_json TEXT NOT NULL,
+                            saved_cost_usd REAL NOT NULL DEFAULT 0,
+                            created_at TEXT NOT NULL,
+                            expires_at TEXT NOT NULL
+                        )
+                        """.trimIndent(),
+                    )
+                    st.executeUpdate(
+                        """
+                        CREATE TABLE IF NOT EXISTS notes_state (
+                            user_id TEXT PRIMARY KEY,
+                            version INTEGER NOT NULL DEFAULT 0
+                        )
+                        """.trimIndent(),
+                    )
+                    val hasNotesTable = st.executeQuery(
+                        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notes'",
+                    ).use { rs -> rs.next() }
+                    if (hasNotesTable) {
+                        st.executeUpdate(
+                            """
+                            CREATE TRIGGER IF NOT EXISTS trg_notes_version_insert
+                            AFTER INSERT ON notes
+                            BEGIN
+                                INSERT INTO notes_state(user_id, version) VALUES(NEW.user_id, 1)
+                                ON CONFLICT(user_id) DO UPDATE SET version = version + 1;
+                            END
+                            """.trimIndent(),
+                        )
+                        st.executeUpdate(
+                            """
+                            CREATE TRIGGER IF NOT EXISTS trg_notes_version_update
+                            AFTER UPDATE ON notes
+                            BEGIN
+                                INSERT INTO notes_state(user_id, version) VALUES(NEW.user_id, 1)
+                                ON CONFLICT(user_id) DO UPDATE SET version = version + 1;
+                            END
+                            """.trimIndent(),
+                        )
+                        st.executeUpdate(
+                            """
+                            CREATE TRIGGER IF NOT EXISTS trg_notes_version_delete
+                            AFTER DELETE ON notes
+                            BEGIN
+                                INSERT INTO notes_state(user_id, version) VALUES(OLD.user_id, 1)
+                                ON CONFLICT(user_id) DO UPDATE SET version = version + 1;
+                            END
+                            """.trimIndent(),
+                        )
+                    }
+                    st.executeUpdate("CREATE INDEX IF NOT EXISTS idx_response_cache_expires ON response_cache(expires_at)")
+                    st.executeUpdate("PRAGMA user_version = 3")
+                }
+            }
             connection.commit()
         } catch (e: Throwable) {
             connection.rollback()
@@ -227,6 +290,6 @@ class SqliteDatabase(val path: String) : Closeable {
     }
 
     companion object {
-        private const val SCHEMA_VERSION = 2
+        private const val SCHEMA_VERSION = 3
     }
 }

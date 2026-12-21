@@ -19,6 +19,21 @@ data class AppConfig(
     val llmRetryDelayMs: Long = 250,
     val internalApiToken: String = "",
     val observerUrl: String = "",
+    // День 34: стоимость, лимиты и надёжность.
+    val cheapModel: String = "deepseek-chat",
+    val cheapInputCostPer1M: Double = 0.14,
+    val cheapOutputCostPer1M: Double = 0.28,
+    val llmTimeoutMs: Long = 30_000,
+    val maxConcurrentLlmCalls: Int = 4,
+    val llmQueueTimeoutMs: Long = 15_000,
+    val cacheEnabled: Boolean = true,
+    val cacheTtlMinutes: Long = 30,
+    val ragTopK: Int = 3,
+    val historyLimit: Int = 12,
+    val maxMessageChars: Int = 4_000,
+    val userRateLimitPerMinute: Int = 20,
+    val userDailyLimitUsd: Double = 0.50,
+    val dailyBudgetUsd: Double = 1.00,
 ) {
     val aiMode: String get() = if (deepSeekApiKey.isBlank()) "mock" else "live"
     val ragMode: String get() = if (embeddingApiKey.isBlank()) "lexical" else "embeddings+lexical"
@@ -62,6 +77,23 @@ data class AppConfig(
             llmRetryDelayMs = System.getenv("LLM_RETRY_DELAY_MS")?.toLongOrNull()?.coerceIn(0, 10_000) ?: 250,
             internalApiToken = System.getenv("INTERNAL_API_TOKEN").orEmpty().trim(),
             observerUrl = System.getenv("OBSERVER_URL").orEmpty().trim().trimEnd('/'),
+            cheapModel = System.getenv("DEEPSEEK_CHEAP_MODEL")
+                ?.takeIf { it.isNotBlank() }
+                ?: "deepseek-chat",
+            cheapInputCostPer1M = System.getenv("MODEL_CHEAP_INPUT_USD_PER_1M")?.toDoubleOrNull() ?: 0.14,
+            cheapOutputCostPer1M = System.getenv("MODEL_CHEAP_OUTPUT_USD_PER_1M")?.toDoubleOrNull() ?: 0.28,
+            llmTimeoutMs = (System.getenv("LLM_TIMEOUT_SECONDS")?.toDoubleOrNull()?.coerceIn(0.1, 300.0) ?: 30.0)
+                .times(1000).toLong(),
+            maxConcurrentLlmCalls = System.getenv("MAX_CONCURRENT_LLM_CALLS")?.toIntOrNull()?.coerceIn(1, 100) ?: 4,
+            llmQueueTimeoutMs = System.getenv("LLM_QUEUE_TIMEOUT_MS")?.toLongOrNull()?.coerceIn(100, 300_000) ?: 15_000,
+            cacheEnabled = System.getenv("RESPONSE_CACHE_ENABLED")?.lowercase()?.let { it != "false" && it != "0" } ?: true,
+            cacheTtlMinutes = System.getenv("RESPONSE_CACHE_TTL_MINUTES")?.toLongOrNull()?.coerceIn(0, 7 * 24 * 60) ?: 30,
+            ragTopK = System.getenv("RAG_TOP_K")?.toIntOrNull()?.coerceIn(1, 10) ?: 3,
+            historyLimit = System.getenv("HISTORY_LIMIT")?.toIntOrNull()?.coerceIn(2, 50) ?: 12,
+            maxMessageChars = System.getenv("MAX_MESSAGE_CHARS")?.toIntOrNull()?.coerceIn(100, 32_000) ?: 4_000,
+            userRateLimitPerMinute = System.getenv("USER_RATE_LIMIT_PER_MINUTE")?.toIntOrNull()?.coerceIn(0, 10_000) ?: 20,
+            userDailyLimitUsd = System.getenv("USER_DAILY_LIMIT_USD")?.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.50,
+            dailyBudgetUsd = System.getenv("DAILY_BUDGET_USD")?.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 1.00,
         )
 
         private val DEFAULT_CORS_HOSTS = listOf(

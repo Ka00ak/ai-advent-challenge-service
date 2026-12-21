@@ -187,6 +187,12 @@ class ObserverAgent(
                         "повторных запросов: ${summary.repeatedRequests} · tool-вызовов: ${summary.toolCalls} " +
                         "(ошибок ${summary.toolErrors}).",
                 )
+                if (summary.cacheHits > 0 || summary.cacheSavingsUsd > 0.0) {
+                    appendLine(
+                        "Кэш ответов: ${summary.cacheHits} хитов · экономия " +
+                            "\$${ObserverTools.fmtUsd(summary.cacheSavingsUsd)}.",
+                    )
+                }
             }
 
             val errorItems = outcomeItems(errorsOutcome, errorBreakdownFromTool = true)

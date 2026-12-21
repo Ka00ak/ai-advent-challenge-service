@@ -252,6 +252,8 @@ fun App() {
                     ragQuery = text,
                     ragMode = response.ragMode,
                     meta = "model=${response.model} · mode=${response.mode} · " +
+                        (if (response.cacheHit) "cache=HIT · " else "") +
+                        (if (response.queueWaitMs > 0) "queue=${response.queueWaitMs} ms · " else "") +
                         "RAG=${response.ragMode}:${response.contextNotes} фрагм. · " +
                         "tools=${response.toolCalls.size} · " +
                         "pending=${pendings.size} · " +

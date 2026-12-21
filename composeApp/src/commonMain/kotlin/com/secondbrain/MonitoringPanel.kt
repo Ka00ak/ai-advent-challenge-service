@@ -348,6 +348,13 @@ private fun SummaryCards(summary: MonitoringSummary) {
             "ошибок инструментов: ${summary.toolErrors}",
             if (summary.toolErrors > 0) SbColors.Error else SbColors.TextPrimary,
         )
+        MetricCard(
+            Modifier.weight(1f),
+            "Кэш ответов",
+            summary.cacheHits.toString(),
+            "экономия ${money(summary.cacheSavingsUsd)} · доля ${if (summary.requests == 0) "0%" else "${summary.cacheHits * 100 / summary.requests}%"}",
+            SbColors.Success,
+        )
     }
 }
 

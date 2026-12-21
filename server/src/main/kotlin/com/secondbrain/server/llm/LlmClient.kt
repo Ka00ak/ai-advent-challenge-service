@@ -45,6 +45,7 @@ data class LlmRequest(
     val messages: List<LlmMessage>,
     val tools: List<LlmToolSpec> = emptyList(),
     val maxTokens: Int = 800,
+    val model: String = "",
 )
 
 data class LlmResponse(
@@ -144,7 +145,7 @@ class OpenAiCompatibleLlmClient(private val config: AppConfig) : LlmClient {
 
     internal fun encodeRequest(request: LlmRequest): String {
         val wire = WireRequest(
-            model = config.deepSeekModel,
+            model = request.model.ifBlank { config.deepSeekModel },
             messages = request.messages.map { msg ->
                 WireMessage(
                     role = msg.role,
@@ -175,7 +176,7 @@ class OpenAiCompatibleLlmClient(private val config: AppConfig) : LlmClient {
         val body = encodeRequest(request)
         val url = config.deepSeekBaseUrl.trimEnd('/') + "/chat/completions"
         val httpRequest = HttpRequest.newBuilder(URI.create(url))
-            .timeout(Duration.ofSeconds(45))
+            .timeout(Duration.ofMillis(config.llmTimeoutMs.coerceAtLeast(100)))
             .header("Authorization", "Bearer ${config.deepSeekApiKey}")
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body))
@@ -221,7 +222,7 @@ class OpenAiCompatibleLlmClient(private val config: AppConfig) : LlmClient {
         return@withContext LlmResponse(
             content = message.content?.trim().orEmpty(),
             toolCalls = toolCalls,
-            model = parsed.model.ifBlank { config.deepSeekModel },
+            model = parsed.model.ifBlank { request.model.ifBlank { config.deepSeekModel } },
             mode = "live",
             promptTokens = parsed.usage?.promptTokens ?: 0,
             completionTokens = parsed.usage?.completionTokens ?: 0,

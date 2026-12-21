@@ -98,6 +98,8 @@ data class AiChatResponse(
     val contextNotes: Int = 0,
     val ragMode: String = "lexical",
     val ragQuery: String = "",
+    val cacheHit: Boolean = false,
+    val queueWaitMs: Long = 0,
 )
 
 @Serializable
@@ -160,6 +162,8 @@ data class MonitoringSummary(
     val repeatedRequests: Int,
     val toolCalls: Int,
     val toolErrors: Int,
+    val cacheHits: Int = 0,
+    val cacheSavingsUsd: Double = 0.0,
 )
 
 @Serializable
@@ -180,6 +184,7 @@ data class MonitoringRunItem(
     val llmCalls: Int,
     val llmRetries: Int,
     val repeated: Boolean = false,
+    val cacheHit: Boolean = false,
     val createdAt: String,
 )
 

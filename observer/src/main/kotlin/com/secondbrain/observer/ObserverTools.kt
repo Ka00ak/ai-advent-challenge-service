@@ -315,6 +315,7 @@ class ObserverTools(
             "токены=${s.promptTokens}+${s.completionTokens}=${s.totalTokens}, " +
             "латентность_avg=${s.avgLatencyMs.roundToInt()}ms p50=${s.p50LatencyMs}ms p95=${s.p95LatencyMs}ms, " +
             "llm_вызовов=${s.llmCalls}, ретраев=${s.llmRetries}, повторных=${s.repeatedRequests}, " +
+            "кэш_хитов=${s.cacheHits}, экономия_кэша=\$${fmtUsd(s.cacheSavingsUsd)}, " +
             "tool_вызовов=${s.toolCalls}, tool_ошибок=${s.toolErrors}"
 
     private fun failure(code: String, message: String): ObserverToolOutcome =

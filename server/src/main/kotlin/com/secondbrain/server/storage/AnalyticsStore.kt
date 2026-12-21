@@ -35,12 +35,14 @@ class AnalyticsStore(private val db: SqliteDatabase) {
         var retries = 0
         var repeated = 0
         var toolCalls = 0
+        var cacheHits = 0
+        var cacheSavings = 0.0
         val latencies = mutableListOf<Long>()
 
         conn.prepareStatement(
             """
             SELECT status, prompt_tokens, completion_tokens, cost_usd, latency_ms,
-                   tool_count, llm_calls, llm_retries, repeated
+                   tool_count, llm_calls, llm_retries, repeated, cache_hit, saved_cost_usd
             FROM ai_runs
             WHERE created_at >= ? AND created_at <= ?
             """.trimIndent(),
@@ -65,6 +67,8 @@ class AnalyticsStore(private val db: SqliteDatabase) {
                     llmCalls += rs.getInt("llm_calls")
                     retries += rs.getInt("llm_retries")
                     repeated += rs.getInt("repeated")
+                    if (rs.getInt("cache_hit") == 1) cacheHits++
+                    cacheSavings += rs.getDouble("saved_cost_usd")
                 }
             }
         }
@@ -105,6 +109,8 @@ class AnalyticsStore(private val db: SqliteDatabase) {
             repeatedRequests = repeated,
             toolCalls = toolCalls,
             toolErrors = toolErrors,
+            cacheHits = cacheHits,
+            cacheSavingsUsd = round6(cacheSavings),
         )
     }
 
@@ -124,7 +130,7 @@ class AnalyticsStore(private val db: SqliteDatabase) {
             """
             SELECT request_id, conversation_id, client, model, mode, status, error_code, error,
                    prompt_tokens, completion_tokens, cost_usd, latency_ms, tool_count,
-                   llm_calls, llm_retries, repeated, created_at
+                   llm_calls, llm_retries, repeated, cache_hit, created_at
             FROM ai_runs
             WHERE created_at >= ? AND created_at <= ?
             ORDER BY $orderBy
@@ -377,6 +383,7 @@ class AnalyticsStore(private val db: SqliteDatabase) {
         llmCalls = getInt("llm_calls"),
         llmRetries = getInt("llm_retries"),
         repeated = getInt("repeated") == 1,
+        cacheHit = getInt("cache_hit") == 1,
         createdAt = getString("created_at") ?: "",
     )
 

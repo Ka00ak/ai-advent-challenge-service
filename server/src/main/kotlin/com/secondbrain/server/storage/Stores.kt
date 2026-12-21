@@ -273,6 +273,8 @@ data class AiRunRecord(
     val llmCalls: Int = 0,
     val llmRetries: Int = 0,
     val repeated: Boolean = false,
+    val cacheHit: Boolean = false,
+    val savedCostUsd: Double = 0.0,
 )
 
 data class LlmCallRecord(
@@ -287,6 +289,7 @@ data class LlmCallRecord(
     val latencyMs: Long,
     val status: String,
     val errorCode: String? = null,
+    val queueWaitMs: Long = 0,
 )
 
 class AiRunStore(private val db: SqliteDatabase) {
@@ -302,8 +305,9 @@ class AiRunStore(private val db: SqliteDatabase) {
                 INSERT INTO ai_runs(
                     id, user_id, conversation_id, request_id, client, model, mode,
                     prompt_tokens, completion_tokens, latency_ms, tool_count, error, created_at,
-                    cost_usd, status, error_code, llm_calls, llm_retries, repeated
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    cost_usd, status, error_code, llm_calls, llm_retries, repeated,
+                    cache_hit, saved_cost_usd
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """.trimIndent(),
             ).use { st ->
                 st.setString(1, record.id)
@@ -325,6 +329,8 @@ class AiRunStore(private val db: SqliteDatabase) {
                 st.setInt(17, record.llmCalls)
                 st.setInt(18, record.llmRetries)
                 st.setInt(19, if (record.repeated) 1 else 0)
+                st.setInt(20, if (record.cacheHit) 1 else 0)
+                st.setDouble(21, record.savedCostUsd)
                 st.executeUpdate()
             }
             conn.prepareStatement(
@@ -376,6 +382,19 @@ class AiRunStore(private val db: SqliteDatabase) {
                     st.executeBatch()
                 }
             }
+        }
+    }
+
+    suspend fun costSince(from: Instant, userId: String? = null): Double = db.withConnection { conn ->
+        val sql = if (userId != null) {
+            "SELECT COALESCE(SUM(cost_usd), 0) FROM ai_runs WHERE created_at >= ? AND user_id = ?"
+        } else {
+            "SELECT COALESCE(SUM(cost_usd), 0) FROM ai_runs WHERE created_at >= ?"
+        }
+        conn.prepareStatement(sql).use { st ->
+            st.setString(1, from.toString())
+            if (userId != null) st.setString(2, userId)
+            st.executeQuery().use { rs -> if (rs.next()) rs.getDouble(1) else 0.0 }
         }
     }
 }
