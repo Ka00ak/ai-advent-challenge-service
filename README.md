@@ -511,7 +511,4 @@ https://github.com/user-attachments/assets/ec326669-0a30-4087-88ba-22f36c3f26f1
 
 ### 🔥 День 33. Мониторинг и агент-наблюдатель
 
-Код: `server/.../metrics`, `server/.../AnalyticsRoutes.kt`, `observer/`, `deploy/monitoring/`,
-вкладка «Мониторинг» в `composeApp/.../MonitoringPanel.kt`.
-
-Видео-демонстрация: добавить ссылку после записи (сценарий описан в разделе 2.1).
+https://github.com/user-attachments/assets/0e5db7ee-48b7-4458-b721-575b77f16928
