@@ -710,3 +710,9 @@ https://github.com/user-attachments/assets/0e5db7ee-48b7-4458-b721-575b77f16928
 https://github.com/user-attachments/assets/300fd6be-6aa7-47e2-a8a8-a63ed08d698f
 
 https://github.com/user-attachments/assets/ae8ce703-1e18-48af-9287-71c71340d230
+
+### 🔥 День 35. Свободный день: удивите
+
+#### Карта мозга
+
+https://github.com/user-attachments/assets/7319d577-e2d6-4be9-879f-b5299a184a11
