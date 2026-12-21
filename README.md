@@ -626,15 +626,8 @@ https://github.com/user-attachments/assets/ec326669-0a30-4087-88ba-22f36c3f26f1
 
 https://github.com/user-attachments/assets/0e5db7ee-48b7-4458-b721-575b77f16928
 
-Код: `server/.../metrics`, `server/.../AnalyticsRoutes.kt`, `observer/`, `deploy/monitoring/`,
-вкладка «Мониторинг» в `composeApp/.../MonitoringPanel.kt`.
-
 ### 🔥 День 34. Надёжность и стоимость под нагрузкой
 
-Код: `server/.../storage/ResponseCache.kt`, `server/.../agent/AgentService.kt` (кэш, лимиты,
-очередь, таймауты, роутинг моделей, деградация), `server/.../storage/SqliteDatabase.kt`
-(миграция v3 и инвалидация кэша триггерами), `deploy/monitoring/grafana/dashboards/second-brain.json`
-(главные метрики на первом экране), `scripts/load_test.py`.
+https://github.com/user-attachments/assets/300fd6be-6aa7-47e2-a8a8-a63ed08d698f
 
-Сравнение стоимости и стабильности до/после, сценарий проверки под нагрузкой и отказов —
-в разделе 2.2. Видео-демонстрация: добавить ссылку после записи.
+https://github.com/user-attachments/assets/ae8ce703-1e18-48af-9287-71c71340d230
